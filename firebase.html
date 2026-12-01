@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Firebase Lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <a href="./">← All activities</a>
+  <h1>Firebase Lab</h1>
+  <p><span id="conn" class="status" role="status">Connecting…</span></p>
+
+  <div class="row">
+    <button id="mChat" type="button" aria-pressed="true">Chat: add to a list</button>
+    <button id="mOne" type="button" aria-pressed="false">One value: overwrite</button>
+  </div>
+
+  <div class="card">
+    <h2 id="title"></h2>
+    <div id="data" class="list" aria-live="polite"></div>
+  </div>
+
+  <form id="post" class="card">
+    <label for="name">Nickname <span class="zh">暱稱</span></label>
+    <input id="name" maxlength="20" autocomplete="off">
+    <label for="text">Message <span class="zh">訊息</span></label>
+    <input id="text" maxlength="200" autocomplete="off">
+    <div class="row"><button id="send" class="primary" type="submit">Send</button></div>
+    <p id="err" class="err" role="alert"></p>
+  </form>
+
+  <form id="roomForm" class="card">
+    <h2>Change the room</h2>
+    <label for="room">ProjectBucket</label>
+    <input id="room" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <div class="row"><button type="submit">Join this room</button></div>
+    <p class="note">Same FirebaseURL + same ProjectBucket + same tag = same data. Try <code>chat2</code>: can you still see your classmates? Then go back to <code>chat</code>.<br>網址、ProjectBucket 和 tag 都相同，才會看到同一份資料。</p>
+    <p class="note">You are reading:<br><code id="path"></code></p>
+  </form>
+  <p class="note">Open classroom database: anyone can read or change it. Use a nickname. Do not enter private information.</p>
+</div>
+<script>
+// 資料格式和 App Inventor 的 FirebaseDB 相同：值先轉成 JSON 文字，再存進 Firebase
+const DB = 'https://ksu-class-chat-default-rtdb.firebaseio.com';
+const $ = id => document.getElementById(id);
+const cleanRoom = s => (s || '').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 30);
+const q = new URLSearchParams(location.search);
+let room = cleanRoom(q.get('room')) || 'chat';
+let mode = q.get('mode') === 'one' ? 'one' : 'chat';
+let es = null;
+const url = () => `${DB}/${room}/${mode === 'chat' ? 'messages' : 'message'}.json`;
+
+// 讀不懂的資料回傳 undefined，避免把別人的資料當成空清單後蓋掉
+function parseList(v) {
+  if (v == null) return null;
+  if (Array.isArray(v)) return v.map(String);
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a.map(String) : undefined; } catch (e) { return undefined; }
+}
+function parseOne(v) {
+  if (v == null) return '';
+  try { const x = JSON.parse(v); return typeof x === 'string' ? x : JSON.stringify(x); } catch (e) { return String(v); }
+}
+function line(text, cls) { const d = document.createElement('div'); d.className = cls || ''; d.textContent = text; return d; }
+
+function render(v) {
+  const box = $('data');
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.textContent = '';
+  if (mode === 'one') { box.append(line(parseOne(v) || 'No value yet', 'big')); return; }
+  const list = parseList(v);
+  if (list === undefined) { box.append(line('This room holds data in a different format.', 'err')); return; }
+  if (!list || !list.length) { box.append(line('No messages yet. Send the first one!', 'note')); return; }
+  for (const raw of list) {
+    const p = raw.split(' | '), el = document.createElement('div');
+    el.className = 'msg';
+    if (p.length >= 3) {
+      const b = document.createElement('b'), t = document.createElement('span');
+      b.textContent = p[0]; t.className = 'note'; t.textContent = p[1];
+      el.append(b, t, line(p.slice(2).join(' | ')));
+    } else el.textContent = raw;
+    box.append(el);
+  }
+  if (atEnd || list.length < 4) box.scrollTop = box.scrollHeight;
+}
+
+async function reload(src) {
+  try { const r = await fetch(url()); if (r.ok && src === es) render(await r.json()); } catch (e) {}
+}
+function listen() {
+  if (es) es.close();
+  const src = es = new EventSource(url());
+  const setConn = on => { if (src === es) { $('conn').textContent = on ? '● Connected' : 'Reconnecting…'; $('conn').classList.toggle('on', on); } };
+  setConn(false); $('conn').textContent = 'Connecting…';
+  src.onopen = () => setConn(true);
+  src.onerror = () => setConn(false);
+  src.addEventListener('put', e => {
+    if (src !== es) return;
+    const d = JSON.parse(e.data);
+    if (d.path !== '/') return reload(src);
+    render(d.data);
+    if (mode === 'chat' && d.data == null) initList(url());
+  });
+  src.addEventListener('patch', () => reload(src));
+}
+// App 的 AppendValue 需要先有清單；只有真的還沒資料時才建立，不會蓋掉剛送出的第一則訊息
+async function initList(u) {
+  try {
+    const r = await fetch(u, { headers: { 'X-Firebase-ETag': 'true' } });
+    const etag = r.headers.get('ETag');
+    if (r.ok && etag && await r.json() === null)
+      await fetch(u, { method: 'PUT', headers: { 'if-match': etag }, body: JSON.stringify('[]') });
+  } catch (e) {}
+}
+// 新增：用 ETag 確認資料沒被別人改過才寫入；有人先寫入就重新讀取再試
+async function append(u, item) {
+  for (let i = 0; i < 8; i++) {
+    const r = await fetch(u, { headers: { 'X-Firebase-ETag': 'true' } });
+    const etag = r.headers.get('ETag');
+    if (!r.ok || !etag) return false;
+    const v = await r.json(), list = parseList(v);
+    if (list === undefined) return false;
+    const w = await fetch(u, { method: 'PUT', headers: { 'if-match': etag }, body: JSON.stringify(JSON.stringify([...(list || []), item])) });
+    if (w.ok) return true;
+    if (w.status !== 412) return false;
+    await new Promise(ok => setTimeout(ok, 50 + Math.random() * 250));
+  }
+  return false;
+}
+// 覆寫：直接換掉原本的值，最後送出的人會蓋掉前面的內容
+async function overwrite(u, text) {
+  return (await fetch(u, { method: 'PUT', body: JSON.stringify(JSON.stringify(text)) })).ok;
+}
+
+function show() {
+  $('mChat').setAttribute('aria-pressed', mode === 'chat');
+  $('mOne').setAttribute('aria-pressed', mode === 'one');
+  $('title').textContent = mode === 'chat' ? 'Chat: every message is kept' : 'One value: a new message replaces the old one';
+  $('room').value = room;
+  $('path').textContent = url();
+  $('data').textContent = '';
+  $('err').textContent = '';
+  history.replaceState(null, '', `?room=${room}&mode=${mode}`);
+  listen();
+}
+$('mChat').onclick = () => { mode = 'chat'; show(); };
+$('mOne').onclick = () => { mode = 'one'; show(); };
+$('roomForm').onsubmit = e => { e.preventDefault(); room = cleanRoom($('room').value) || 'chat'; show(); };
+
+try { $('name').value = localStorage.getItem('lab-name') || ''; } catch (e) {}
+$('post').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('name').value.trim().replace(/\|/g, '/'), text = $('text').value.trim();
+  if (!name) return $('name').focus();
+  if (!text) return $('text').focus();
+  try { localStorage.setItem('lab-name', name); } catch (e) {}
+  const u = url(), time = new Date().toTimeString().slice(0, 5);
+  $('send').disabled = true; $('err').textContent = '';
+  let ok = false;
+  try { ok = mode === 'chat' ? await append(u, `${name} | ${time} | ${text}`) : await overwrite(u, `${name}: ${text}`); } catch (e) {}
+  $('send').disabled = false;
+  if (ok) $('text').value = ''; else $('err').textContent = 'Not sent. Check your internet and try again.';
+};
+// iPhone 從背景切回來時，連線可能已中斷，重新連線並讀取最新資料
+document.addEventListener('visibilitychange', () => { if (!document.hidden) listen(); });
+window.addEventListener('pageshow', e => { if (e.persisted) listen(); });
+show();
+</script>
+</body>
+</html>
