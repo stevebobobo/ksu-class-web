@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>MQTT Chat</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <a href="./">← All activities</a>
+  <h1>MQTT Chat</h1>
+  <p><span id="conn" class="status" role="status">Connecting…</span></p>
+
+  <div class="card">
+    <h2>Messages since you joined</h2>
+    <div id="data" class="list" aria-live="polite"><div class="note">No messages yet. MQTT does not keep normal messages, so you only see new ones.<br>一般的 MQTT 訊息不會保存，只會看到加入後的新訊息。</div></div>
+  </div>
+
+  <form id="post" class="card">
+    <label for="name">Nickname <span class="zh">暱稱</span></label>
+    <input id="name" maxlength="20" autocomplete="off">
+    <label for="text">Message <span class="zh">訊息</span></label>
+    <input id="text" maxlength="200" autocomplete="off">
+    <div class="row"><button id="send" class="primary" type="submit" disabled>Publish</button></div>
+    <p id="err" class="err" role="alert"></p>
+  </form>
+
+  <form id="topicForm" class="card">
+    <h2>Change the topic</h2>
+    <label for="topic">Topic <span class="zh">主題</span></label>
+    <input id="topic" maxlength="80" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <div class="row"><button type="submit">Subscribe</button></div>
+    <p class="note">Same broker + same topic = you can talk. Try <code>ksu/w06/group1</code>, then go back to <code>ksu/w06/chat</code> (the topic in the W06 app).<br>broker 和主題都相同才收得到。</p>
+    <p class="note">Broker: <code>broker.emqx.io</code><br>The app uses TCP port 1883. This page uses secure WebSocket port 8084. Both reach the same broker.<br>App 和網頁的連線方式不同，但連到同一個 broker。</p>
+  </form>
+  <p class="note">Public broker: anyone can read or send messages. Use a nickname. Do not enter private information.</p>
+</div>
+<script src="vendor/mqtt.min.js"></script>
+<script>
+// 和 W06 的 App 使用相同的 broker、主題和純文字訊息；瀏覽器只能走 WebSocket，所以用 wss
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const DEFAULT_TOPIC = 'ksu/w06/chat';
+const $ = id => document.getElementById(id);
+// 發布用的主題不能含 + 或 #，這裡一併去掉
+const cleanTopic = s => (s || '').trim().replace(/[+#\u0000]/g, '').slice(0, 80);
+let topic = cleanTopic(new URLSearchParams(location.search).get('topic')) || DEFAULT_TOPIC;
+let ready = false, empty = true;
+
+const client = mqtt.connect(BROKER, { clientId: 'ksu-web-' + Math.random().toString(16).slice(2, 10), clean: true, keepalive: 20, connectTimeout: 8000, reconnectPeriod: 3000, resubscribe: false, queueQoSZero: false });
+
+function setConn(on, text) {
+  ready = on;
+  $('conn').textContent = text; $('conn').classList.toggle('on', on); $('send').disabled = !on;
+}
+function subscribe() {
+  const t = topic;
+  setConn(false, 'Subscribing…');
+  client.subscribe(t, { qos: 0 }, err => { if (t === topic) setConn(!err, err ? 'Subscribe failed. Reload the page.' : '● Connected: ' + t); });
+}
+client.on('connect', subscribe);
+client.on('close', () => setConn(false, 'Reconnecting…'));
+client.on('error', () => setConn(false, 'Connection error. Retrying…'));
+client.on('message', (t, payload) => {
+  if (t !== topic) return;
+  const box = $('data'), el = document.createElement('div'), time = document.createElement('div');
+  if (empty) { box.textContent = ''; empty = false; }
+  el.className = 'msg'; el.textContent = payload.toString().slice(0, 500);
+  time.className = 'note'; time.textContent = new Date().toTimeString().slice(0, 8);
+  el.append(time); box.append(el);
+  while (box.children.length > 100) box.firstChild.remove();
+  box.scrollTop = box.scrollHeight;
+});
+
+$('topic').value = topic;
+$('topicForm').onsubmit = e => {
+  e.preventDefault();
+  const next = cleanTopic($('topic').value) || DEFAULT_TOPIC;
+  $('topic').value = next;
+  if (next === topic) return;
+  if (client.connected) client.unsubscribe(topic);
+  topic = next;
+  history.replaceState(null, '', '?topic=' + encodeURIComponent(topic));
+  $('data').textContent = ''; empty = true;
+  $('data').append(Object.assign(document.createElement('div'), { className: 'note', textContent: 'New topic. Waiting for messages…' }));
+  if (client.connected) subscribe();
+};
+
+try { $('name').value = localStorage.getItem('lab-name') || ''; } catch (e) {}
+$('post').onsubmit = e => {
+  e.preventDefault();
+  const name = $('name').value.trim(), text = $('text').value.trim();
+  if (!name) return $('name').focus();
+  if (!text) return $('text').focus();
+  if (!ready) return;
+  try { localStorage.setItem('lab-name', name); } catch (e) {}
+  $('err').textContent = '';
+  client.publish(topic, `${name}: ${text}`, { qos: 0, retain: false }, err => {
+    if (err) $('err').textContent = 'Not sent. Try again.'; else $('text').value = '';
+  });
+};
+</script>
+</body>
+</html>
