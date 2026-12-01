@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>MQTT Care Station</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <a href="./">← All activities</a>
+  <h1>MQTT Care Station</h1>
+  <p><span id="conn" class="status" role="status">Connecting…</span></p>
+
+  <div class="row">
+    <button id="mSensor" type="button" aria-pressed="true">Sensor phone</button>
+    <button id="mStation" type="button" aria-pressed="false">Care station</button>
+  </div>
+
+  <section id="sensor">
+    <div class="card">
+      <label for="dev">Device name <span class="zh">裝置代號</span></label>
+      <input id="dev" maxlength="20" autocomplete="off">
+      <p class="note">Use a different name on each phone, such as <code>Cart01</code>. Publishing to:<br><code id="path"></code></p>
+    </div>
+    <div class="card">
+      <h2>Use the phone sensors</h2>
+      <p class="note">On iPhone, tap Start, then tap <b>Allow</b>.<br>iPhone 按 Start 後，要再按「允許」。</p>
+      <div class="row"><button id="start" class="primary" type="button">Start sensors</button></div>
+      <p id="tilt" class="big">Sensors are off</p>
+      <p id="sent" role="status"></p>
+      <p class="note">Tilt past 60° = rollover. A quick shake = collision. Hold the phone firmly. Do not drop or hit it.<br>傾斜超過 60° 是翻覆，快速搖動是碰撞。請握緊手機，不要摔或敲。</p>
+    </div>
+    <div class="card">
+      <h2>No sensors? Use the buttons</h2>
+      <div class="row">
+        <button id="bCrash" type="button" disabled>Send collision 碰撞</button>
+        <button id="bRoll" type="button" disabled>Send rollover 翻覆</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="station" hidden>
+    <div id="last" class="card"><h2>Latest alert</h2><p id="lastText" class="big">No alerts yet</p></div>
+    <div class="row"><button id="sound" type="button" aria-pressed="false">Turn on alert sound</button></div>
+    <p class="note">On iPhone, tap this button first. Web pages cannot make an iPhone vibrate.<br>iPhone 要先按這個按鈕才會有聲音；網頁無法讓 iPhone 震動。</p>
+    <div class="card">
+      <h2>All alerts</h2>
+      <p class="note">Subscribed to <code>care/w06demo/+/alert</code>. The <code>+</code> matches any one device name.<br><code>+</code> 代表任何一個裝置代號。</p>
+      <div id="data" class="list" aria-live="polite"></div>
+    </div>
+  </section>
+  <p class="note">Classroom demo only, not for real safety or medical use. Public broker: do not enter private information.<br>只供課堂練習，不能用於真實的安全或醫療警報。</p>
+</div>
+<script src="vendor/mqtt.min.js"></script>
+<script>
+// 和 W06_1 的 App 使用相同的 broker、主題和訊息內容（「碰撞」「翻覆」）
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const BASE = 'care/w06demo/';
+const EN = { '碰撞': 'Collision', '翻覆': 'Rollover' };
+const $ = id => document.getElementById(id);
+let mode = new URLSearchParams(location.search).get('mode') === 'station' ? 'station' : 'sensor';
+
+const client = mqtt.connect(BROKER, { clientId: 'ksu-care-' + Math.random().toString(16).slice(2, 10), clean: true, keepalive: 20, connectTimeout: 8000, reconnectPeriod: 3000, resubscribe: false, queueQoSZero: false });
+function setConn(on, text) {
+  $('conn').textContent = text; $('conn').classList.toggle('on', on);
+  $('bCrash').disabled = $('bRoll').disabled = !client.connected;
+}
+client.on('connect', () => {
+  setConn(false, 'Subscribing…');
+  client.subscribe(BASE + '+/alert', { qos: 0 }, err => setConn(!err, err ? 'Subscribe failed. Reload the page.' : '● Connected'));
+});
+client.on('close', () => setConn(false, 'Reconnecting…'));
+client.on('error', () => setConn(false, 'Connection error. Retrying…'));
+
+/* ---------- 感測端 ---------- */
+// 裝置代號會放進主題，不能含 / + #
+const device = () => $('dev').value.trim().replace(/[\/+#\u0000]/g, '') || 'Cart01';
+const showPath = () => { $('path').textContent = BASE + device() + '/alert'; };
+let saved = '';
+try { saved = localStorage.getItem('lab-device') || ''; } catch (e) {}
+$('dev').value = saved || 'Cart' + (10 + Math.floor(Math.random() * 90));
+$('dev').oninput = () => { showPath(); try { localStorage.setItem('lab-device', device()); } catch (e) {} };
+showPath();
+
+function send(kind) {
+  if (!client.connected) { $('sent').textContent = 'Not connected. Alert not sent.'; return false; }
+  client.publish(BASE + device() + '/alert', kind, { qos: 0, retain: false }, err => {
+    $('sent').textContent = err ? 'Not sent. Try again.' : `Sent: ${EN[kind]} ${kind} (${new Date().toTimeString().slice(0, 8)})`;
+  });
+  return true;
+}
+$('bCrash').onclick = () => send('碰撞');
+$('bRoll').onclick = () => send('翻覆');
+
+let tilt = null, rolled = false, lastShake = 0, started = false;
+function onTilt(e) {
+  if (e.beta == null || e.gamma == null) return;
+  tilt = { pitch: e.beta, roll: e.gamma };
+  const steep = Math.abs(tilt.pitch) > 25 || Math.abs(tilt.roll) > 25;
+  $('tilt').textContent = `${steep ? '⚠️ Steep! ' : ''}Pitch ${Math.round(tilt.pitch)}° / Roll ${Math.round(tilt.roll)}°`;
+}
+function onMotion(e) {
+  // 優先用不含重力的加速度；沒有的話，用總加速度和重力 9.8 的差
+  const a = e.acceleration, g = e.accelerationIncludingGravity;
+  let force = 0;
+  if (a && a.x != null) force = Math.hypot(a.x, a.y, a.z);
+  else if (g && g.x != null) force = Math.abs(Math.hypot(g.x, g.y, g.z) - 9.8);
+  if (force > 15 && Date.now() - lastShake > 2000 && send('碰撞')) lastShake = Date.now();
+}
+// 和 App 的 Clock1 相同：每秒檢查一次，超過 60° 只報一次，扶正後才會再報
+function checkRoll() {
+  if (!tilt) return;
+  if (Math.abs(tilt.pitch) > 60 || Math.abs(tilt.roll) > 60) { if (!rolled && send('翻覆')) rolled = true; }
+  else rolled = false;
+}
+$('start').onclick = async () => {
+  if (started) return;
+  // iPhone 只有在使用者按按鈕時，才能要求動作感測器權限；兩個要求要同時送出
+  const types = [window.DeviceOrientationEvent, window.DeviceMotionEvent].filter(T => T && T.requestPermission);
+  try {
+    const answers = await Promise.all(types.map(T => T.requestPermission()));
+    if (answers.some(a => a !== 'granted')) throw new Error('denied');
+  } catch (e) {
+    $('tilt').textContent = 'Sensor access was not allowed. Use the buttons below, or close this tab, open the page again and tap Allow.';
+    return;
+  }
+  started = true;
+  $('start').disabled = true; $('start').textContent = 'Sensors started';
+  $('tilt').textContent = 'Waiting for sensor data…';
+  window.addEventListener('deviceorientation', onTilt);
+  window.addEventListener('devicemotion', onMotion);
+  setInterval(checkRoll, 1000);
+  setTimeout(() => { if (!tilt) $('tilt').textContent = 'No tilt sensor found. Use the buttons below.'; }, 3000);
+};
+
+/* ---------- 照護站 ---------- */
+let audio = null, soundOn = false, flash = 0;
+function beep() {
+  if (!soundOn || !audio) return;
+  for (let i = 0; i < 3; i++) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.3;
+    o.frequency.value = 990; g.gain.value = 0.3;
+    o.connect(g); g.connect(audio.destination);
+    o.start(t); o.stop(t + 0.18);
+  }
+}
+$('sound').onclick = async () => {
+  soundOn = !soundOn;
+  if (soundOn) {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      await audio.resume();
+      beep();
+    } catch (e) { soundOn = false; }
+  }
+  $('sound').setAttribute('aria-pressed', soundOn);
+  $('sound').textContent = soundOn ? 'Alert sound is on' : 'Turn on alert sound';
+};
+client.on('message', (t, payload) => {
+  const id = t.split('/')[2], kind = payload.toString().slice(0, 100);
+  const text = `${id}: ${EN[kind] ? EN[kind] + ' ' + kind : kind}`;
+  const el = document.createElement('div'), time = document.createElement('div');
+  el.className = 'msg'; el.textContent = text;
+  time.className = 'note'; time.textContent = new Date().toTimeString().slice(0, 8);
+  el.append(time); $('data').prepend(el);
+  while ($('data').children.length > 100) $('data').lastChild.remove();
+  $('lastText').textContent = '⚠️ ' + text;
+  $('last').classList.add('alarm');
+  clearTimeout(flash); flash = setTimeout(() => $('last').classList.remove('alarm'), 5000);
+  if (mode === 'station') beep();
+});
+
+function show() {
+  $('sensor').hidden = mode !== 'sensor'; $('station').hidden = mode !== 'station';
+  $('mSensor').setAttribute('aria-pressed', mode === 'sensor');
+  $('mStation').setAttribute('aria-pressed', mode === 'station');
+  history.replaceState(null, '', '?mode=' + mode);
+}
+$('mSensor').onclick = () => { mode = 'sensor'; show(); };
+$('mStation').onclick = () => { mode = 'station'; show(); };
+show();
+</script>
+</body>
+</html>
