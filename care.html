@@ -42,6 +42,7 @@
   </section>
 
   <section id="station" hidden>
+    <p id="selfNote" class="note" style="white-space:pre-line" hidden></p>
     <div id="last" class="card"><h2>Latest alert</h2><p id="lastText" class="big">No alerts yet</p></div>
     <div class="row"><button id="sound" type="button" aria-pressed="false">Turn on alert sound</button></div>
     <p class="note">On iPhone, tap this button first. Web pages cannot make an iPhone vibrate.<br>iPhone 要先按這個按鈕才會有聲音；網頁無法讓 iPhone 震動。</p>
@@ -178,6 +179,9 @@ function show() {
   $('mSensor').setAttribute('aria-pressed', mode === 'sensor');
   $('mStation').setAttribute('aria-pressed', mode === 'station');
   history.replaceState(null, '', '?mode=' + mode);
+  // 像車隊：這支手機在照護站模式下，感測器仍會回報自己的狀態
+  $('selfNote').hidden = !(started && mode === 'station');
+  $('selfNote').textContent = `⚠️ Sensors are still on. This phone also sends its own alerts as ${device()}.\n感測器仍在運作，這支手機也會以 ${device()} 送出自己的警報。`;
 }
 $('mSensor').onclick = () => { mode = 'sensor'; show(); };
 $('mStation').onclick = () => { mode = 'station'; show(); };
