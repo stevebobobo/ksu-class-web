@@ -52,6 +52,21 @@
       <div id="data" class="list" aria-live="polite"></div>
     </div>
   </section>
+  <section class="card" id="radio">
+    <h2>Fleet radio <span class="zh">車隊對講</span></h2>
+    <p class="note">Alerts from every cart and chat messages appear here together. You talk as <b id="me"></b>.<br>所有車的警報和聊天都在這裡，你的代號是 <b id="me2"></b>。</p>
+    <div id="feed" class="list" aria-live="polite"><div class="note">Nothing yet. Crash a cart or say hi!<br>還沒有訊息，撞一下車或打個招呼吧！</div></div>
+    <div class="row">
+      <button type="button" class="quick">What happened? 發生什麼事？</button>
+      <button type="button" class="quick">Are you OK? 你還好嗎？</button>
+      <button type="button" class="quick">I'm OK! 我沒事！</button>
+      <button type="button" class="quick">Dodged a cat 🐱 剛剛在閃一隻貓</button>
+    </div>
+    <form id="say" class="row">
+      <input id="text" style="flex:3 1 200px;width:auto" maxlength="120" autocomplete="off" placeholder="Say something… 說點什麼" aria-label="Message">
+      <button id="bSay" class="primary" type="submit" disabled>Send</button>
+    </form>
+  </section>
   <p class="note">Classroom demo only, not for real safety or medical use. Public broker: do not enter private information.<br>只供課堂練習，不能用於真實的安全或醫療警報。</p>
 </div>
 <script src="vendor/mqtt.min.js"></script>
@@ -60,17 +75,18 @@
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
 const BASE = 'care/w06demo/';
 const EN = { '碰撞': 'Collision', '翻覆': 'Rollover' };
+const CHAT = BASE + 'chat';   // 車隊對講用另一個主題，不影響 W06_1 App 訂閱的 +/alert
 const $ = id => document.getElementById(id);
 let mode = new URLSearchParams(location.search).get('mode') === 'station' ? 'station' : 'sensor';
 
 const client = mqtt.connect(BROKER, { clientId: 'ksu-care-' + Math.random().toString(16).slice(2, 10), clean: true, keepalive: 20, connectTimeout: 8000, reconnectPeriod: 3000, resubscribe: false, queueQoSZero: false });
 function setConn(on, text) {
   $('conn').textContent = text; $('conn').classList.toggle('on', on);
-  $('bCrash').disabled = $('bRoll').disabled = !client.connected;
+  $('bCrash').disabled = $('bRoll').disabled = $('bSay').disabled = !client.connected;
 }
 client.on('connect', () => {
   setConn(false, 'Subscribing…');
-  client.subscribe(BASE + '+/alert', { qos: 0 }, err => setConn(!err, err ? 'Subscribe failed. Reload the page.' : '● Connected'));
+  client.subscribe([BASE + '+/alert', CHAT], { qos: 0 }, err => setConn(!err, err ? 'Subscribe failed. Reload the page.' : '● Connected'));
 });
 client.on('close', () => setConn(false, 'Reconnecting…'));
 client.on('error', () => setConn(false, 'Connection error. Retrying…'));
@@ -78,7 +94,7 @@ client.on('error', () => setConn(false, 'Connection error. Retrying…'));
 /* ---------- 感測端 ---------- */
 // 裝置代號會放進主題，不能含 / + #
 const device = () => $('dev').value.trim().replace(/[\/+#\u0000]/g, '') || 'Cart01';
-const showPath = () => { $('path').textContent = BASE + device() + '/alert'; };
+const showPath = () => { $('path').textContent = BASE + device() + '/alert'; $('me').textContent = $('me2').textContent = device(); };
 let saved = '';
 try { saved = localStorage.getItem('lab-device') || ''; } catch (e) {}
 $('dev').value = saved || 'Cart' + (10 + Math.floor(Math.random() * 90));
@@ -160,7 +176,28 @@ $('sound').onclick = async () => {
   $('sound').setAttribute('aria-pressed', soundOn);
   $('sound').textContent = soundOn ? 'Alert sound is on' : 'Turn on alert sound';
 };
+/* ---------- 車隊對講：警報和聊天放在同一條時間軸 ---------- */
+let feedEmpty = true;
+function addFeed(text, alarm) {
+  const box = $('feed'), el = document.createElement('div'), time = document.createElement('div');
+  if (feedEmpty) { box.textContent = ''; feedEmpty = false; }
+  el.className = 'msg'; el.textContent = text;
+  if (alarm) { el.style.fontWeight = '700'; el.style.color = 'var(--bad)'; }
+  time.className = 'note'; time.textContent = new Date().toTimeString().slice(0, 8);
+  el.append(time); box.append(el);
+  while (box.children.length > 100) box.firstChild.remove();
+  box.scrollTop = box.scrollHeight;
+}
+function say(text) {
+  text = text.trim();
+  if (!text || !client.connected) return;
+  client.publish(CHAT, `${device()}: ${text}`, { qos: 0, retain: false });
+}
+document.querySelectorAll('.quick').forEach(b => b.onclick = () => say(b.textContent));
+$('say').onsubmit = e => { e.preventDefault(); say($('text').value); $('text').value = ''; };
+
 client.on('message', (t, payload) => {
+  if (t === CHAT) { addFeed(payload.toString().slice(0, 160)); return; }
   const id = t.split('/')[2], kind = payload.toString().slice(0, 100);
   const text = `${id}: ${EN[kind] ? EN[kind] + ' ' + kind : kind}`;
   const el = document.createElement('div'), time = document.createElement('div');
@@ -168,6 +205,7 @@ client.on('message', (t, payload) => {
   time.className = 'note'; time.textContent = new Date().toTimeString().slice(0, 8);
   el.append(time); $('data').prepend(el);
   while ($('data').children.length > 100) $('data').lastChild.remove();
+  addFeed('⚠️ ' + text, true);
   $('lastText').textContent = '⚠️ ' + text;
   $('last').classList.add('alarm');
   clearTimeout(flash); flash = setTimeout(() => $('last').classList.remove('alarm'), 5000);
