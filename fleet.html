@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>MQTT Fleet Game</title>
+<link rel="stylesheet" href="style.css">
+<style>
+canvas{width:100%;display:block;background:#dfe9d6;border-radius:10px}
+body.screen .wrap{max-width:none}
+.grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(300px,1fr);gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.score{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
+.score div{flex:1;min-width:110px;border-radius:10px;padding:8px 12px;color:#fff;font-weight:700;font-size:26px;line-height:1.2}
+.score small{display:block;font-size:14px;font-weight:600;opacity:.9}
+.flash{animation:fl .35s 6 alternate}
+@keyframes fl{to{background:var(--bad);color:#fff}}
+.feed .bad{color:var(--bad);font-weight:700}
+select{font:inherit;font-size:17px;width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+#ticker{font:13px/1.4 ui-monospace,Consolas,monospace;white-space:pre;max-height:22vh;overflow:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a href="./">← All activities</a>
+  <h1>MQTT Fleet Game <span class="zh">車隊物流遊戲</span></h1>
+  <p><span id="conn" class="status" role="status">Connecting…</span> <span class="note">Room 房間: <code id="roomName"></code></span></p>
+
+  <section id="phone" hidden>
+    <form id="joinForm" class="card">
+      <label for="name">Cart name <span class="zh">車號（英數字）</span></label>
+      <input id="name" maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <label for="team">Team <span class="zh">車隊</span></label>
+      <select id="team"><option>Red</option><option>Blue</option><option>Green</option><option>Orange</option></select>
+      <div class="row"><button id="bJoin" class="primary" type="submit" disabled>Join 加入</button></div>
+      <p class="note">Keep this page open. If you switch apps, your cart disappears from the map (MQTT does not keep you online).<br>請停在這個頁面；切到別的 App，你的車會從地圖上消失。</p>
+    </form>
+
+    <div id="play" hidden>
+      <div id="myCard" class="card">
+        <p id="myStatus" class="big"></p>
+        <canvas id="mini" width="900" height="500"></canvas>
+        <div class="row"><button id="bDrive" type="button"></button></div>
+        <div id="actions" class="row"></div>
+        <p id="hint" class="note"></p>
+      </div>
+      <div class="card">
+        <h2>Fleet radio <span class="zh">車隊對講</span></h2>
+        <div id="feed" class="list feed" aria-live="polite"></div>
+        <div class="row">
+          <button type="button" class="quick">What happened? 發生什麼事？</button>
+          <button type="button" class="quick">Tow on the way 🚛 吊車出發</button>
+          <button type="button" class="quick">I'll take your cargo 📦 我來接貨</button>
+          <button type="button" class="quick">Dodged a cat 🐱 剛剛在閃一隻貓</button>
+        </div>
+        <form id="say" class="row">
+          <input id="text" style="flex:3 1 200px;width:auto" maxlength="120" autocomplete="off" placeholder="Say something… 說點什麼" aria-label="Message">
+          <button id="bSay" class="primary" type="submit">Send</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Shake to crash <span class="zh">搖手機＝撞車</span></h2>
+        <div class="row"><button id="bSensor" type="button">Start sensors 開啟感測器</button></div>
+        <p class="note">Hold the phone firmly. Do not drop or hit it. 請握緊手機，不要摔或敲。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="screen" hidden>
+    <div class="grid">
+      <div>
+        <canvas id="map" width="1600" height="900"></canvas>
+        <p class="note">Click a cart on the map to give it an accident. 點地圖上的車＝指定它發生事故。<br>Phones join at 手機加入：<code id="joinUrl"></code></p>
+      </div>
+      <div>
+        <div id="score" class="score"></div>
+        <div class="row"><button id="mRace" type="button">🚚 Delivery race 物流賽</button><button id="mBump" type="button">💥 Bumper cars 碰碰車</button></div>
+        <div class="row"><button id="bRandom" type="button">⚠️ Random accident 隨機事故</button><button id="bBot" type="button">+ Bot cart 電腦車</button><button id="bReset" type="button">Reset score 分數歸零</button></div>
+        <div class="card"><h2>Radio &amp; events <span class="zh">對講與事件</span></h2><div id="sfeed" class="list feed" aria-live="polite"></div></div>
+        <div class="card"><h2>MQTT messages <span class="zh">收到的訊息</span></h2><div id="ticker"></div></div>
+      </div>
+    </div>
+  </section>
+  <p class="note">Classroom game. Public broker: anyone can read the messages. Do not enter private information.<br>課堂遊戲，使用公開 broker，不要輸入個人資料。</p>
+</div>
+<script src="vendor/mqtt.min.js"></script>
+<script>
+// 大螢幕（?mode=screen）是調度中心：收所有車的指令、算位置和事故結果，每 0.5 秒發布一次地圖狀態
+// 手機是一台車：每 2 秒送心跳，按按鈕送指令；地圖、對講、事件都靠訂閱收到
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const qs = new URLSearchParams(location.search);
+const ROOM = (qs.get('room') || 'class').replace(/[^\w-]/g, '').slice(0, 20) || 'class';
+const P = `ksu/fleet/${ROOM}/`;          // 主題：car/<車號>（手機→大螢幕）、state、event、chat
+const SCREEN = qs.get('mode') === 'screen';
+const $ = id => document.getElementById(id);
+const TEAMS = { Red: '#d32f2f', Blue: '#1565c0', Green: '#2e7d32', Orange: '#ef6c00' };
+const LOOP = 40, NEAR = 0.06, TOW_SPEED = 1 / 12, OFFLINE = 10000;
+const now = () => Date.now();
+const ddist = (a, b) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d); };
+const hash = s => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+
+$('roomName').textContent = ROOM;
+document.body.classList.toggle('screen', SCREEN);
+$('phone').hidden = SCREEN; $('screen').hidden = !SCREEN;
+
+const client = mqtt.connect(BROKER, { clientId: 'ksu-fleet-' + Math.random().toString(16).slice(2, 10), clean: true, keepalive: 20, connectTimeout: 8000, reconnectPeriod: 3000, resubscribe: false, queueQoSZero: false });
+const pub = (t, m) => client.connected && client.publish(P + t, typeof m === 'string' ? m : JSON.stringify(m), { qos: 0, retain: false });
+function setConn(on, text) { $('conn').textContent = text; $('conn').classList.toggle('on', on); $('bJoin').disabled = !on; }
+client.on('connect', () => {
+  setConn(false, 'Subscribing…');
+  const topics = SCREEN ? [P + 'car/+', P + 'chat', P + 'event'] : [P + 'state', P + 'chat', P + 'event'];
+  client.subscribe(topics, { qos: 0 }, err => setConn(!err, err ? 'Subscribe failed. Reload the page.' : '● Connected'));
+});
+client.on('close', () => setConn(false, 'Reconnecting…'));
+client.on('error', () => setConn(false, 'Connection error. Retrying…'));
+
+/* ---------- 地圖：環狀道路，s = 0 是倉庫，s = 0.5 是城市 ---------- */
+function geom(W, H) { const m = H * 0.15, R = (H - 2 * m) / 2; return { cx: W / 2, cy: H / 2, R, L: W - 2 * m - 2 * R }; }
+function pos(g, s, off) {
+  const { cx, cy, R, L } = g;
+  let d = (((s % 1) + 1) % 1) * (2 * L + 2 * Math.PI * R);
+  if (d < L) return [cx - L / 2 + d, cy - R - off];
+  d -= L; if (d < Math.PI * R) { const a = -Math.PI / 2 + d / R; return [cx + L / 2 + Math.cos(a) * (R + off), cy + Math.sin(a) * (R + off)]; }
+  d -= Math.PI * R; if (d < L) return [cx + L / 2 - d, cy + R + off];
+  d -= L; const a = Math.PI / 2 + d / R; return [cx - L / 2 + Math.cos(a) * (R + off), cy + Math.sin(a) * (R + off)];
+}
+function carXY(g, id, s) { return pos(g, s, ((hash(id) % 4) - 1.5) * g.R * 0.09); }
+function drawMap(cv, st, meId, k) {
+  const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, g = geom(W, H);
+  ctx.clearRect(0, 0, W, H);
+  ctx.beginPath();
+  for (let i = 0; i <= 240; i++) { const [x, y] = pos(g, i / 240, 0); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.closePath(); ctx.lineJoin = 'round';
+  ctx.lineWidth = g.R * 0.44; ctx.strokeStyle = '#8d8d8d'; ctx.stroke();
+  ctx.lineWidth = 4 * k; ctx.strokeStyle = '#fff'; ctx.setLineDash([24 * k, 20 * k]); ctx.stroke(); ctx.setLineDash([]);
+  for (const [s0, col] of [[0, '#ffb300'], [0.5, '#00acc1']]) {   // 倉庫、城市的路面標線
+    const [x1, y1] = pos(g, s0, -g.R * 0.22), [x2, y2] = pos(g, s0, g.R * 0.22);
+    ctx.lineWidth = 12 * k; ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#16202c';
+  const [dx, dy] = pos(g, 0, 0), [cx2, cy2] = pos(g, 0.5, 0);
+  ctx.font = `700 ${40 * k}px system-ui,sans-serif`;
+  ctx.fillText('🏭 Depot 倉庫', dx, dy + g.R * 0.45);
+  ctx.fillText('🏙️ City 城市', cx2, cy2 - g.R * 0.45);
+  ctx.font = `${30 * k}px system-ui,sans-serif`;
+  ctx.fillText('➡', g.cx, g.cy - g.R); ctx.fillText('⬅', g.cx, g.cy + g.R);
+  if (!st) return;
+  ctx.font = `${46 * k}px system-ui,sans-serif`;
+  for (const [target, s] of st.tows) { const [x, y] = pos(g, s, -g.R * 0.25); ctx.fillText('🚛', x, y); }
+  const blink = now() % 600 < 300;
+  for (const [id, team, s, status, cargo, stopped, slow] of st.cars) {
+    const [x, y] = carXY(g, id, s), r = 24 * k;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+    ctx.fillStyle = TEAMS[team] || '#555'; ctx.fill();
+    if (id === meId) { ctx.lineWidth = 7 * k; ctx.strokeStyle = '#000'; ctx.stroke(); }
+    if (status === 'crashed') { ctx.lineWidth = 8 * k; ctx.strokeStyle = blink ? '#ff1744' : '#ffeb3b'; ctx.stroke(); }
+    ctx.font = `${30 * k}px system-ui,sans-serif`;
+    if (status === 'crashed') ctx.fillText('💥', x, y);
+    else if (stopped) ctx.fillText('⏸', x, y);
+    if (cargo) ctx.fillText(cargo > 1 ? '📦×' + cargo : '📦', x + r * 1.3, y - r * 1.1);
+    if (slow) ctx.fillText('🩹', x - r * 1.1, y - r * 1.1);
+    ctx.font = `700 ${22 * k}px system-ui,sans-serif`; ctx.fillStyle = '#16202c';
+    ctx.fillText(id, x, y + r * 1.75);
+  }
+}
+
+/* ---------- 對講與事件（兩邊共用） ---------- */
+const feedBox = () => SCREEN ? $('sfeed') : $('feed');
+function addFeed(text, bad) {
+  const box = feedBox(), el = document.createElement('div'), time = document.createElement('div');
+  el.className = 'msg' + (bad ? ' bad' : ''); el.textContent = text;
+  time.className = 'note'; time.textContent = new Date().toTimeString().slice(0, 8);
+  el.append(time); box.append(el);
+  while (box.children.length > 80) box.firstChild.remove();
+  box.scrollTop = box.scrollHeight;
+}
+
+if (SCREEN) {
+  /* ---------- 大螢幕：調度中心 ---------- */
+  const cars = new Map(), tows = [], scores = {};
+  let mode = 'race', bots = 0, last = now();
+  $('joinUrl').textContent = location.origin + location.pathname + '?room=' + ROOM;
+  const ev = (text, bad) => pub('event', { text, bad: !!bad });
+  function crash(c, why) {
+    if (!c || c.status === 'crashed') return;
+    c.status = 'crashed';
+    ev(`⚠️ ${c.id} ${why}! ${c.cargo ? 'Cargo 📦 is stuck. 貨卡住了' : 'No cargo. 空車'}`, true);
+  }
+  function addCar(id, team, bot) {
+    const c = { id, team: TEAMS[team] ? team : 'Red', s: 0, status: 'ok', cargo: 1, stopped: false, slowUntil: 0, seen: now(), bot };
+    cars.set(id, c); ev(`🚗 ${id} joined team ${c.team}`); return c;
+  }
+  function onCar(id, m) {
+    let c = cars.get(id);
+    if (!c) { if (m.t !== 'hb') return; c = addCar(id, m.team, false); }
+    c.seen = now();
+    if (m.t === 'hb') { if (TEAMS[m.team]) c.team = m.team; return; }
+    if (m.t === 'drive') { c.stopped = !m.on; return; }
+    if (m.t === 'crash') return crash(c, 'had a collision (shake) 撞車了');
+    const t = cars.get(String(m.target || ''));
+    if (!t || t === c) return;
+    if (m.t === 'tow' && t.status === 'crashed' && !tows.some(w => w.target === t.id)) {
+      tows.push({ target: t.id, s: 0, arrived: 0 });
+      ev(`🚛 ${id} sent a tow truck to ${t.id}. 吊車出發`);
+    } else if (m.t === 'take' && t.status === 'crashed' && t.cargo > 0 && c.status === 'ok' && t.team === c.team && ddist(c.s, t.s) <= NEAR) {
+      c.cargo += t.cargo; t.cargo = 0;
+      ev(`📦 ${id} took the cargo from ${t.id} (now ${c.cargo} boxes). Keep going! 接手貨物，繼續送`);
+    } else if (m.t === 'ram' && mode === 'bump' && c.status === 'ok' && t.status === 'ok' && ddist(c.s, t.s) <= NEAR) {
+      if (Math.random() < 0.5) {
+        c.status = 'crashed'; t.slowUntil = now() + 6000;
+        ev(`💥 ${id} rammed ${t.id} — ${id} ROLLED OVER! ${t.id} only scratched 🩹 撞人的自己翻了`, true);
+      } else {
+        t.status = 'crashed'; c.slowUntil = now() + 6000;
+        ev(`💥 ${id} rammed ${t.id} — ${t.id} crashed! ${id} slightly hurt 🩹`, true);
+      }
+    }
+  }
+  function tick() {
+    const t = now(), dt = Math.min(0.5, (t - last) / 1000); last = t;
+    for (const c of cars.values()) {
+      if (!c.bot && t - c.seen > OFFLINE) { cars.delete(c.id); ev(`📴 ${c.id} went offline (no heartbeat) 離線`); continue; }
+      if (c.status !== 'ok' || c.stopped) continue;
+      const prev = c.s;
+      c.s = (c.s + (t < c.slowUntil ? 0.5 : 1) / LOOP * dt) % 1;
+      if (c.s < prev) c.cargo = Math.max(c.cargo, 1);       // 回到倉庫，裝貨
+      if (prev < 0.5 && c.s >= 0.5 && c.cargo) {            // 到城市，交貨得分（幾箱得幾分）
+        scores[c.team] = (scores[c.team] || 0) + c.cargo;
+        ev(`✅ ${c.id} delivered ${c.cargo} box(es) for team ${c.team}! 送達`); c.cargo = 0;
+      }
+    }
+    for (let i = tows.length - 1; i >= 0; i--) {
+      const w = tows[i], c = cars.get(w.target);
+      if (!c || c.status !== 'crashed') { tows.splice(i, 1); continue; }
+      if (!w.arrived) {
+        const gap = ((c.s - w.s) % 1 + 1) % 1, step = TOW_SPEED * dt;
+        if (gap <= step) { w.s = c.s; w.arrived = t; } else w.s = (w.s + step) % 1;
+      } else if (t - w.arrived > 3000) {
+        tows.splice(i, 1);
+        const lost = c.cargo;
+        Object.assign(c, { status: 'ok', s: 0, cargo: 1, stopped: false });
+        ev(`🚛 ${c.id} was towed back to the depot. ${lost ? 'Its cargo went back too — this trip is lost. 貨也拖回去了，這趟白跑' : '拖回倉庫'}`);
+      }
+    }
+    for (const c of cars.values()) if (c.bot && c.status === 'crashed' && !tows.some(w => w.target === c.id) && Math.random() < dt / 8)
+      tows.push({ target: c.id, s: 0, arrived: 0 });          // 電腦車出事後自己叫吊車
+  }
+  const snapshot = () => ({
+    mode,
+    cars: [...cars.values()].map(c => [c.id, c.team, +c.s.toFixed(4), c.status, c.cargo, c.stopped, now() < c.slowUntil]),
+    tows: tows.map(w => [w.target, +w.s.toFixed(4)]),
+    scores
+  });
+  function renderScore() {
+    const teams = [...new Set([...cars.values()].map(c => c.team).concat(Object.keys(scores)))];
+    $('score').replaceChildren(...teams.map(tm => {
+      const d = document.createElement('div'), n = [...cars.values()].filter(c => c.team === tm).length;
+      d.style.background = TEAMS[tm]; d.textContent = `${tm} ${scores[tm] || 0}`;
+      const sm = document.createElement('small'); sm.textContent = `${n} cart(s) · deliveries 送達`; d.append(sm); return d;
+    }));
+  }
+  function frame() { tick(); drawMap($('map'), snapshot(), null, 1); requestAnimationFrame(frame); }
+  requestAnimationFrame(frame);
+  setInterval(() => { if (document.hidden) tick(); pub('state', snapshot()); renderScore(); }, 500);
+
+  function setMode(m) {
+    mode = m;
+    $('mRace').setAttribute('aria-pressed', m === 'race'); $('mBump').setAttribute('aria-pressed', m === 'bump');
+    ev(m === 'race' ? '🚚 Mode: Delivery race. Deliver cargo, help crashed teammates! 物流賽' : '💥 Mode: Bumper cars. Ram the cart next to you — at your own risk! 碰碰車');
+  }
+  $('mRace').onclick = () => setMode('race');
+  $('mBump').onclick = () => setMode('bump');
+  $('mRace').setAttribute('aria-pressed', true); $('mBump').setAttribute('aria-pressed', false);
+  $('bRandom').onclick = () => {
+    const ok = [...cars.values()].filter(c => c.status === 'ok'), withCargo = ok.filter(c => c.cargo);
+    const list = withCargo.length ? withCargo : ok;
+    if (list.length) crash(list[Math.floor(Math.random() * list.length)], 'had an accident (dispatcher) 發生事故');
+  };
+  $('bBot').onclick = () => { bots++; const tms = Object.keys(TEAMS); addCar('Bot' + bots, tms[(bots - 1) % 2], true).s = Math.random(); };
+  $('bReset').onclick = () => { for (const k in scores) delete scores[k]; ev('🔄 Scores reset 分數歸零'); };
+  $('map').onclick = e => {
+    const cv = $('map'), r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height, g = geom(cv.width, cv.height);
+    let best = null, bd = 50;
+    for (const c of cars.values()) { const [cx, cy] = carXY(g, c.id, c.s), d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = c; } }
+    if (best) crash(best, 'had an accident (dispatcher) 發生事故');
+  };
+  client.on('message', (t, payload) => {
+    const txt = payload.toString().slice(0, 300), tk = $('ticker');
+    tk.textContent = (`${new Date().toTimeString().slice(0, 8)}  ${t.slice(P.length)}  ${txt.slice(0, 70)}\n` + tk.textContent).split('\n').slice(0, 40).join('\n');
+    if (t === P + 'chat') return addFeed(txt.slice(0, 160));
+    if (t === P + 'event') { try { const m = JSON.parse(txt); addFeed(String(m.text).slice(0, 200), m.bad); } catch (e) {} return; }
+    const id = t.slice((P + 'car/').length).replace(/[^\w-]/g, '').slice(0, 12);
+    if (!id) return;
+    try { onCar(id, JSON.parse(txt)); } catch (e) {}
+  });
+} else {
+  /* ---------- 手機：一台車 ---------- */
+  let myId = '', myTeam = 'Red', st = null, prevStatus = 'ok', actKey = '', hb = 0;
+  const send = o => pub('car/' + myId, o);
+  window.fleetState = () => st;   // 除錯用：在主控台看目前收到的地圖狀態
+  try { $('name').value = localStorage.getItem('fleet-name') || ''; $('team').value = localStorage.getItem('fleet-team') || 'Red'; } catch (e) {}
+  if (!$('name').value) $('name').value = 'Cart' + (10 + Math.floor(Math.random() * 90));
+  $('joinForm').onsubmit = e => {
+    e.preventDefault();
+    myId = $('name').value.replace(/[^\w-]/g, '').slice(0, 12) || 'Cart' + (10 + Math.floor(Math.random() * 90));
+    myTeam = $('team').value; $('name').value = myId;
+    try { localStorage.setItem('fleet-name', myId); localStorage.setItem('fleet-team', myTeam); } catch (e) {}
+    $('joinForm').hidden = true; $('play').hidden = false;
+    const beat = () => send({ t: 'hb', team: myTeam });
+    beat(); clearInterval(hb); hb = setInterval(beat, 2000);
+    render();
+  };
+  $('bDrive').onclick = () => { const me = mine(); if (me) send({ t: 'drive', on: !!me[5] }); };
+  const mine = () => st && st.cars.find(c => c[0] === myId);
+  function button(label, fn, disabled) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.disabled = !!disabled; b.onclick = fn; return b; }
+  function render() {
+    drawMap($('mini'), st, myId, 1.2);
+    if (!myId) return;
+    const me = mine();
+    if (!me) { $('myStatus').textContent = 'Waiting for the big screen… 等待大螢幕'; $('bDrive').hidden = true; $('actions').replaceChildren(); actKey = ''; return; }
+    const [, team, s, status, cargo, stopped, slow] = me;
+    $('myStatus').textContent = (status === 'crashed' ? '💥 Crashed! 你的車出事了' : stopped ? '⏸ Stopped 停車中' : '🚚 Driving 行駛中')
+      + (slow ? ' 🩹' : '') + (cargo ? ` · 📦×${cargo} 有貨` : ' · empty 空車');
+    if (status === 'crashed' && prevStatus !== 'crashed') {
+      $('myCard').classList.remove('flash'); void $('myCard').offsetWidth; $('myCard').classList.add('flash');
+      if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+    }
+    prevStatus = status;
+    $('bDrive').hidden = false; $('bDrive').disabled = status === 'crashed';
+    $('bDrive').textContent = stopped ? '▶ Drive 開車' : '⏸ Stop 停車';
+    $('bDrive').className = stopped ? 'primary' : '';
+    const acts = [];
+    for (const c of st.cars) {
+      const [id, tm, cs, cst, ccargo] = c;
+      if (id === myId) continue;
+      if (cst === 'crashed') {
+        if (!st.tows.some(w => w[0] === id)) acts.push(['tow', id, `🚛 Tow 派吊車 → ${id}`, false]);
+        if (tm === team && ccargo > 0 && status === 'ok')
+          acts.push(['take', id, ddist(s, cs) <= NEAR ? `📦 Take cargo 接手 ← ${id}` : `📦 ${id}: drive closer 靠近才能接貨`, ddist(s, cs) > NEAR]);
+      } else if (st.mode === 'bump' && status === 'ok' && cst === 'ok' && ddist(s, cs) <= NEAR) {
+        acts.push(['ram', id, `💥 Ram 撞 ${id}`, false]);
+      }
+    }
+    const key = JSON.stringify(acts);
+    if (key !== actKey) {   // 有變才重畫，避免按到一半按鈕被換掉
+      actKey = key;
+      $('actions').replaceChildren(...acts.map(([t, id, label, dis]) => button(label, () => send({ t, target: id }), dis)));
+    }
+    $('hint').textContent = st.mode === 'bump'
+      ? 'Bumper cars! Ram a cart next to you — but YOU might be the one who rolls over. 碰碰車：撞旁邊的車，但翻車的可能是你自己。'
+      : status === 'crashed'
+        ? 'Ask your team for help: a tow truck 🚛, or a teammate can stop next to you and take your cargo 📦. 用對講請隊友派吊車或來接貨。'
+        : 'Deliver 📦 from the Depot to the City. If a teammate crashes, send a tow 🚛 or stop next to them and take the cargo 📦. 把貨從倉庫送到城市；隊友出事就去救。';
+  }
+  setInterval(() => { if (!document.hidden) drawMap($('mini'), st, myId, 1.2); }, 300);
+  document.querySelectorAll('.quick').forEach(b => b.onclick = () => myId && pub('chat', `${myId}: ${b.textContent}`));
+  $('say').onsubmit = e => { e.preventDefault(); const t = $('text').value.trim(); if (t && myId) pub('chat', `${myId}: ${t}`); $('text').value = ''; };
+  client.on('message', (t, payload) => {
+    const txt = payload.toString();
+    if (t === P + 'state') { try { st = JSON.parse(txt); render(); } catch (e) {} return; }
+    if (t === P + 'chat') return addFeed(txt.slice(0, 160));
+    if (t === P + 'event') { try { const m = JSON.parse(txt); addFeed(String(m.text).slice(0, 200), m.bad); } catch (e) {} }
+  });
+  // 搖手機＝撞車（iPhone 要在按按鈕時要求權限）
+  let lastShake = 0;
+  $('bSensor').onclick = async () => {
+    try {
+      if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') throw 0;
+    } catch (e) { $('bSensor').textContent = 'Sensor not allowed 沒有權限'; return; }
+    $('bSensor').disabled = true; $('bSensor').textContent = 'Sensors on 感測器已開啟';
+    window.addEventListener('devicemotion', e => {
+      const a = e.acceleration, g = e.accelerationIncludingGravity;
+      let f = 0;
+      if (a && a.x != null) f = Math.hypot(a.x, a.y, a.z); else if (g && g.x != null) f = Math.abs(Math.hypot(g.x, g.y, g.z) - 9.8);
+      if (f > 15 && now() - lastShake > 3000 && myId) { lastShake = now(); send({ t: 'crash' }); }
+    });
+  };
+}
+</script>
+</body>
+</html>
