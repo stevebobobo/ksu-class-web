@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Fleet Lab: write your own MQTT page</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.wrap{max-width:900px}
+textarea.code{display:block;width:100%;min-height:300px;font:15px/1.45 ui-monospace,Consolas,monospace;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);tab-size:2;white-space:pre;overflow:auto}
+iframe.out{display:block;width:100%;height:220px;border:2px solid var(--line);border-radius:8px;background:#fff}
+.task{margin:0 0 8px;padding-left:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a href="./">← All activities</a>
+  <h1>Fleet Lab: write your own MQTT page</h1>
+  <p>The fleet game is still running on the big screen. Now write your own web page that listens to it.<br><span class="zh">大螢幕的車隊遊戲還在跑。現在自己寫網頁去收它的訊息。</span></p>
+  <div class="card">
+    <h2>How it works 怎麼用</h2>
+    <ul class="task">
+      <li>Change the code in the box, then press <b>Run ▶</b>. Your page appears below the box.<br><span class="zh">改框裡的程式，按 Run ▶，下面就是你的網頁。</span></li>
+      <li>Find every <code>TODO</code>. That is your job.<br><span class="zh">找到每個 TODO，那就是你要寫的地方。</span></li>
+      <li>Your code is saved in this browser. <b>Reset</b> brings back the starting code.<br><span class="zh">程式會存在這個瀏覽器；Reset 會回到起始程式。</span></li>
+    </ul>
+    <p class="note">Topics in room <code>class</code>:<br>
+      <code>ksu/fleet/class/chat</code> plain text 純文字<br>
+      <code>ksu/fleet/class/event</code> JSON <code>{"text": "...", "bad": true}</code><br>
+      <code>ksu/fleet/class/state</code> JSON, every 0.5 s 每 0.5 秒一次</p>
+  </div>
+
+  <div class="card" data-level="1">
+    <h2>Level 1 · Listen to the radio 收聽對講</h2>
+    <p>Subscribe to the chat topic and show every message.<br><span class="zh">訂閱聊天主題，把每則訊息顯示出來。用手機在遊戲裡按快速回覆來測。</span></p>
+    <textarea class="code" spellcheck="false" aria-label="Level 1 code">&lt;script src="https://stevebobobo.github.io/ksu-class-web/vendor/mqtt.min.js"&gt;&lt;/script&gt;
+&lt;h3&gt;📻 My fleet radio&lt;/h3&gt;
+&lt;script&gt;
+function show(text, color) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  if (color) p.style.color = color;
+  document.body.append(p);
+}
+
+const c = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+
+c.on('connect', () =&gt; {
+  show('Connected 已連線');
+  c.subscribe('ksu/fleet/class/____');   // TODO 1: which topic? 哪個主題？
+});
+
+c.on('message', (topic, msg) =&gt; {
+  // TODO 2: show the message 把訊息顯示出來
+  // Hint: msg is bytes. msg.toString() gives the text.
+});
+&lt;/script&gt;</textarea>
+    <div class="row"><button class="primary run" type="button">Run ▶</button><button class="reset" type="button">Reset</button></div>
+    <iframe class="out" sandbox="allow-scripts" title="Level 1 result"></iframe>
+  </div>
+
+  <div class="card" data-level="2">
+    <h2>Level 2 · Accident alarm 事故警報</h2>
+    <p>Subscribe to <code>event</code>. The message is JSON. Show <code>text</code>, and make it red when <code>bad</code> is true.<br><span class="zh">訂閱 event。訊息是 JSON：顯示 text，bad 是 true 時用紅字。請老師在大螢幕點一台車讓它出事。</span></p>
+    <textarea class="code" spellcheck="false" aria-label="Level 2 code">&lt;script src="https://stevebobobo.github.io/ksu-class-web/vendor/mqtt.min.js"&gt;&lt;/script&gt;
+&lt;h3&gt;🚨 Accident board&lt;/h3&gt;
+&lt;script&gt;
+function show(text, color) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  if (color) p.style.color = color;
+  document.body.append(p);
+}
+
+const c = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+
+c.on('connect', () =&gt; {
+  show('Connected 已連線');
+  c.subscribe('ksu/fleet/class/event');
+});
+
+c.on('message', (topic, msg) =&gt; {
+  show(msg.toString());   // this shows the raw JSON 這行只會顯示原始 JSON
+
+  // TODO 1: turn the text into an object 把文字變成物件 (JSON.parse)
+  // TODO 2: show e.text; red if e.bad is true 出事用紅字
+});
+&lt;/script&gt;</textarea>
+    <div class="row"><button class="primary run" type="button">Run ▶</button><button class="reset" type="button">Reset</button></div>
+    <iframe class="out" sandbox="allow-scripts" title="Level 2 result"></iframe>
+  </div>
+
+  <div class="card" data-level="3">
+    <h2>Level 3 · Talk to the big screen 對大螢幕講話</h2>
+    <p>Publish your own message to the chat topic. It appears on the big screen and on every phone.<br><span class="zh">發布訊息到聊天主題，會出現在大螢幕和每支手機上。</span></p>
+    <textarea class="code" spellcheck="false" aria-label="Level 3 code">&lt;script src="https://stevebobobo.github.io/ksu-class-web/vendor/mqtt.min.js"&gt;&lt;/script&gt;
+&lt;h3&gt;🎙 My radio&lt;/h3&gt;
+&lt;input id="t" placeholder="Say something"&gt; &lt;button id="b"&gt;Send&lt;/button&gt;
+&lt;script&gt;
+function show(text, color) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  if (color) p.style.color = color;
+  document.body.append(p);
+}
+
+const NAME = 'MyName';   // TODO 1: your name 你的名字
+const c = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+
+c.on('connect', () =&gt; c.subscribe('ksu/fleet/class/chat'));
+c.on('message', (topic, msg) =&gt; show(msg.toString()));
+
+b.onclick = () =&gt; {
+  const text = NAME + ': ' + t.value;
+  // TODO 2: publish text to the chat topic 發布到聊天主題
+  // Hint: c.publish(topic, text)
+  t.value = '';
+};
+&lt;/script&gt;</textarea>
+    <div class="row"><button class="primary run" type="button">Run ▶</button><button class="reset" type="button">Reset</button></div>
+    <iframe class="out" sandbox="allow-scripts" title="Level 3 result"></iframe>
+  </div>
+
+  <div class="card" data-level="4">
+    <h2>Level 4 · Your own scoreboard 自己的計分板 ⭐</h2>
+    <p>Subscribe to <code>state</code>. For each team, show how many carts are online and the score.<br><span class="zh">訂閱 state，算出每隊有幾台車上線、幾分。</span></p>
+    <p class="note"><code>st.cars</code> = <code>[[id, team, position, status, cargo, stopped, slow], ...]</code>, status is <code>ok</code> or <code>crashed</code><br>
+      <code>st.scores</code> = <code>{"Red": 3, "Blue": 5}</code><br>
+      Extra: also count the crashed carts. 加分：也算出每隊出事的車。</p>
+    <textarea class="code" spellcheck="false" aria-label="Level 4 code">&lt;script src="https://stevebobobo.github.io/ksu-class-web/vendor/mqtt.min.js"&gt;&lt;/script&gt;
+&lt;h3&gt;🏆 My scoreboard&lt;/h3&gt;
+&lt;pre id="board"&gt;Waiting for the game…&lt;/pre&gt;
+&lt;script&gt;
+const c = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+
+c.on('connect', () =&gt; c.subscribe('ksu/fleet/class/state'));
+
+c.on('message', (topic, msg) =&gt; {
+  const st = JSON.parse(msg.toString());
+  let out = 'Carts online: ' + st.cars.length + '\n';
+
+  // TODO: for each team, count carts and add the score
+  // 每一隊：幾台車、幾分
+  // Hint: for (const car of st.cars) { const team = car[1]; ... }
+
+  board.textContent = out;   // replace, do not add 每次整個換掉
+});
+&lt;/script&gt;</textarea>
+    <div class="row"><button class="primary run" type="button">Run ▶</button><button class="reset" type="button">Reset</button></div>
+    <iframe class="out" sandbox="allow-scripts" title="Level 4 result"></iframe>
+  </div>
+
+  <p class="note">Public broker: anyone can read or send messages. Do not send private information.<br>公開 broker，任何人都看得到，不要傳個人資料。</p>
+</div>
+<script>
+// 每一關：Run 把程式放進沙盒 iframe 執行；程式存在 localStorage，Reset 回到起始程式
+document.querySelectorAll('[data-level]').forEach(card => {
+  const key = 'fleet-lab-' + card.dataset.level;
+  const ta = card.querySelector('textarea'), out = card.querySelector('iframe');
+  const start = ta.defaultValue;
+  try { const saved = localStorage.getItem(key); if (saved) ta.value = saved; } catch (e) {}
+  ta.addEventListener('input', () => { try { localStorage.setItem(key, ta.value); } catch (e) {} });
+  ta.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    e.preventDefault();
+    ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end');
+  });
+  card.querySelector('.run').onclick = () => { out.srcdoc = ta.value; };
+  card.querySelector('.reset').onclick = () => {
+    ta.value = start;
+    try { localStorage.removeItem(key); } catch (e) {}
+    out.srcdoc = '';
+  };
+});
+</script>
+</body>
+</html>
