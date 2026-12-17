@@ -27,6 +27,11 @@ tr.out td.n{text-decoration:line-through}
 .podium div{flex:1;max-width:260px;text-align:center;border-radius:12px 12px 0 0;color:#fff;font-weight:800;padding:10px;font-size:26px;overflow-wrap:anywhere}
 .podium small{display:block;font-size:18px;font-weight:600}
 .qr{width:min(220px,60vw)}
+.fall{display:flex;flex-wrap:wrap;gap:10px;min-height:70px;margin:6px 0 10px}
+.chip{position:relative;overflow:hidden;border:2px solid var(--accent);border-radius:10px;padding:4px 14px 8px;font-size:44px;font-weight:800;line-height:1.15;background:var(--card);text-align:center}
+.chip small{display:block;font-size:16px;font-weight:600;color:var(--muted)}
+.chip i{position:absolute;left:0;bottom:0;height:6px;background:var(--accent)}
+.chip.near{border-color:var(--bad)} .chip.near i{background:var(--bad)}
 /* 手機遊戲畫面：蓋滿目前可見區域，鍵盤打開時跟著縮 */
 #game{position:fixed;left:0;right:0;top:0;display:flex;flex-direction:column;background:var(--bg);z-index:5}
 #hud{display:flex;gap:6px;padding:6px 8px calc(6px);padding-top:max(6px,env(safe-area-inset-top));font-weight:700}
@@ -81,7 +86,14 @@ tr.out td.n{text-decoration:line-through}
             <option value="zh">中文 Chinese</option>
             <option value="en">English (App Inventor words)</option>
           </select>
-          <label class="chk" id="pyRow"><input type="checkbox" id="chkPy" checked> Show pinyin 顯示拼音</label>
+          <div id="pyRow"><label for="selPy">Pinyin 拼音</label>
+          <select id="selPy">
+            <option value="easy">Beginner: pinyin counts 初學：打拼音也算對</option>
+            <option value="show">Pinyin hint, type Chinese 顯示拼音，要打中文字</option>
+            <option value="hide">No pinyin 不顯示拼音（認字）</option>
+          </select></div>
+          <label for="selSpd">Speed 速度</label>
+          <select id="selSpd"><option value="slow" selected>Slow 慢 · 5 lives</option><option value="mid">Medium 中 · 3 lives</option><option value="fast">Fast 快 · 3 lives</option></select>
           <label for="selDur">Time 時間</label>
           <select id="selDur"><option value="60">60 s</option><option value="90" selected>90 s</option><option value="120">120 s</option><option value="180">180 s</option></select>
           <div class="row">
@@ -100,6 +112,7 @@ tr.out td.n{text-decoration:line-through}
         <div id="clock">--</div>
         <div id="phase">Lobby 等待加入</div>
         <div id="podium" class="podium" hidden></div>
+        <div id="fallBox"><p class="note" style="margin:0">Falling now 正在掉的字</p><div id="fall" class="fall"></div></div>
         <p class="note" id="countLine"></p>
         <table>
           <thead><tr><th>#</th><th>Name 暱稱</th><th style="text-align:right">Score 分數</th><th>Combo</th><th>Lives</th><th>Hit / Miss</th></tr></thead>
@@ -136,7 +149,11 @@ const P = `ksu/typing/${ROOM}/`;
 const SCREEN = qs.get('mode') === 'screen';
 const $ = id => document.getElementById(id);
 const now = () => Date.now();
-const LIVES = 3, OFFLINE = 10000;
+const OFFLINE = 10000;
+// 速度：f0→f1 是字掉到底的秒數（開場→結尾），g0→g1 是出字間隔，lives 是生命數
+const SPEEDS = { slow: { f0: 15, f1: 10, g0: 3.5, g1: 2.0, lives: 5 }, mid: { f0: 12, f1: 7, g0: 3, g1: 1.5, lives: 3 }, fast: { f0: 9, f1: 5, g0: 2.4, g1: 1.0, lives: 3 } };
+const spd = k => SPEEDS[k] || SPEEDS.slow;
+let LIVES = 5;
 
 // 題庫：中文「詞|拼音」，前半場多是兩個字，後半場加入三、四個字
 const ZH1 = `你好|nǐ hǎo 謝謝|xièxie 老師|lǎoshī 學生|xuéshēng 朋友|péngyou 學校|xuéxiào 手機|shǒujī 電腦|diànnǎo 台灣|Táiwān 中文|Zhōngwén
@@ -150,23 +167,25 @@ const ZH2 = `對不起|duìbuqǐ 沒關係|méi guānxi 不客氣|bú kèqi 圖�
 手機程式|shǒujī chéngshì 人工智慧|réngōng zhìhuì 期末考試|qímò kǎoshì 一起加油|yìqǐ jiāyóu 歡迎光臨|huānyíng guānglín 我會說中文|wǒ huì shuō Zhōngwén`;
 const EN1 = `Button Label TextBox Clock Canvas Sprite Sound Player Screen List Image Slider Switch Timer Event Block Map Web JSON MQTT Topic Broker Camera Notifier`;
 const EN2 = `TinyDB Firebase Variable Procedure ListView WebViewer TextToSpeech Accelerometer LocationSensor Latitude Longitude Subscribe Publish Arrangement ImagePicker Companion`;
-const parseZh = s => s.trim().split(/\s+/).map(x => { const [t, py] = x.split('|'); return { t, py }; });
+// 只在「下一個中文字」前面切開，拼音裡的空格（nǐ hǎo）要保留
+const parseZh = s => s.trim().split(/\s+(?=[\u4e00-\u9fff])/).map(x => { const [t, py] = x.split('|'); return { t, py: py.trim() }; });
 const BANK = { zh: [parseZh(ZH1), parseZh(ZH2)], en: [EN1.split(/\s+/).map(t => ({ t })), EN2.split(/\s+/).map(t => ({ t }))] };
 
 // 固定種子的亂數：同一個種子，每支手機產生的結果都一樣
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 // 依種子排好整場的出題表：第幾秒出哪個字、在哪個位置、幾秒掉到底
-function schedule(seed, lang, dur) {
-  const r = rng(seed), out = [], [b1, b2] = BANK[lang];
+function schedule(seed, lang, dur, sp) {
+  const r = rng(seed), out = [], [b1, b2] = BANK[lang], S = spd(sp);
   for (let t = 1.5; t < dur - 1; ) {
     const k = t / dur;                              // 0 → 1：越後面越快、越長
     const bank = r() < (k < 0.5 ? 0.15 : 0.5) ? b2 : b1;
-    out.push({ t, w: bank[Math.floor(r() * bank.length)], x: r(), fall: 9 - 4 * k });
-    t += Math.max(1.0, 2.4 - 1.4 * k) * (0.8 + r() * 0.4);
+    out.push({ t, w: bank[Math.floor(r() * bank.length)], x: r(), fall: S.f0 - (S.f0 - S.f1) * k });
+    t += (S.g0 - (S.g0 - S.g1) * k) * (0.8 + r() * 0.4);
   }
   return out;
 }
 
+const pyKey = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/v/g, 'u').replace(/[^a-z]/g, '');
 $('roomName').textContent = ROOM;
 document.body.classList.toggle('screen', SCREEN);
 $('phone').hidden = SCREEN; $('screen').hidden = !SCREEN;
@@ -194,7 +213,8 @@ if (SCREEN) {
   if (ROOM !== 'class') $('qrImg').hidden = true;   // QR 圖只做了 room=class 的版本
   $('selLang').onchange = () => $('pyRow').hidden = $('selLang').value !== 'zh';
   $('bStart').onclick = () => {
-    game = { g: Math.random().toString(36).slice(2, 8), seed: Math.floor(Math.random() * 1e9), lang: $('selLang').value, py: $('chkPy').checked, dur: +$('selDur').value, t0: now(), over: false };
+    game = { g: Math.random().toString(36).slice(2, 8), seed: Math.floor(Math.random() * 1e9), lang: $('selLang').value, mode: $('selPy').value, sp: $('selSpd').value, dur: +$('selDur').value, t0: now(), over: false };
+    game.plan = schedule(game.seed, game.lang, game.dur, game.sp); LIVES = spd(game.sp).lives;
     players.forEach(p => { p.s = 0; p.c = 0; p.l = LIVES; p.h = 0; p.m = 0; p.st = 'wait'; });
     pub('ctl', { cmd: 'start', ...pack() });
     $('podium').hidden = true; draw();
@@ -204,7 +224,7 @@ if (SCREEN) {
   setInterval(() => pub('info', game ? { st: game.over ? 'over' : 'play', ...pack(), rank: game.over ? ranking() : undefined } : { st: 'lobby' }), 2000);
   setInterval(() => { if (game && !game.over && elapsed() >= game.dur) finish(); draw(); }, 250);
 }
-function pack() { return { g: game.g, seed: game.seed, lang: game.lang, py: game.py, dur: game.dur, el: elapsed() }; }
+function pack() { return { g: game.g, seed: game.seed, lang: game.lang, mode: game.mode, sp: game.sp, lives: LIVES, dur: game.dur, el: elapsed() }; }
 function elapsed() { return game ? Math.min(game.dur, (now() - game.t0) / 1000) : 0; }
 function ranking() { return [...players.entries()].filter(([, p]) => now() - p.last < OFFLINE).sort((a, b) => b[1].s - a[1].s).map(([id, p]) => [id, p.n, p.s]); }
 function finish() {
@@ -227,6 +247,12 @@ function draw() {
   const left = game ? Math.max(0, Math.ceil(game.dur - elapsed())) : null;
   $('clock').textContent = game ? (game.over ? 'Time up!' : left + ' s') : '--';
   $('phase').textContent = !game ? 'Lobby 等待加入' : game.over ? 'Final ranking 最終排名' : `Playing 進行中 · ${game.lang === 'zh' ? '中文' : 'English'}`;
+  const fb = $('fall');
+  if (game && !game.over) {
+    const t = elapsed(), act = game.plan.filter(s => s.t <= t && t < s.t + s.fall).sort((a, b) => (t - b.t) / b.fall - (t - a.t) / a.fall);   // 最快碰到紅線的排最前面
+    fb.innerHTML = act.map(s => { const k = Math.min(1, (t - s.t) / s.fall); return `<div class="chip ${k > 0.7 ? 'near' : ''}">${esc(s.w.t)}${game.lang === 'zh' && game.mode !== 'hide' && s.w.py ? `<small>${esc(s.w.py)}</small>` : ''}<i style="width:${(k * 100).toFixed(0)}%"></i></div>`; }).join('') || '<span class="note">…</span>';
+  } else fb.innerHTML = '';
+  $('fallBox').hidden = !game || game.over;
   const list = [...players.entries()].sort((a, b) => b[1].s - a[1].s);
   const online = list.filter(([, p]) => now() - p.last < OFFLINE).length;
   $('countLine').textContent = `${online} online 人在線上`;
@@ -258,7 +284,7 @@ if (!SCREEN) {
   let composing = false;
   box.addEventListener('compositionstart', () => composing = true);
   box.addEventListener('compositionend', () => { composing = false; tryHit(false); });   // 中文選完字才判斷
-  box.addEventListener('input', () => { if (!composing || (cur && cur.lang === 'en')) tryHit(false); });
+  box.addEventListener('input', () => { if (!composing || (cur && (cur.lang === 'en' || cur.mode === 'easy'))) tryHit(false); });
   if (window.visualViewport) { visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit); }
   addEventListener('resize', fit);
 }
@@ -287,7 +313,9 @@ function phoneMsg(topic, m) {
 function start(m) {
   stopGame();
   const lang = m.lang === 'en' ? 'en' : 'zh';
-  cur = { g: m.g, lang, py: !!m.py, dur: +m.dur || 90, plan: schedule(+m.seed, lang, +m.dur || 90), next: 0, words: [], score: 0, combo: 0, best: 0, lives: LIVES, hits: 0, miss: 0, over: false };
+  LIVES = +m.lives || spd(m.sp).lives;
+  const mode = ['easy', 'show', 'hide'].includes(m.mode) ? m.mode : 'easy';
+  cur = { g: m.g, lang, mode, dur: +m.dur || 90, plan: schedule(+m.seed, lang, +m.dur || 90, m.sp), next: 0, words: [], score: 0, combo: 0, best: 0, lives: LIVES, hits: 0, miss: 0, over: false };
   const el = Math.max(0, +m.el || 0);
   cur.t0 = performance.now() - el * 1000;
   while (cur.next < cur.plan.length && cur.plan[cur.next].t + cur.plan[cur.next].fall < el) cur.next++;   // 已經掉完的字跳過
@@ -295,7 +323,7 @@ function start(m) {
   $('field').querySelectorAll('.w,.pop').forEach(x => x.remove());
   $('banner').hidden = true; $('game').hidden = false; $('typeBox').value = ''; fit();
   hud(); send(true);
-  if (el < 1) banner('Go! 開始', lang === 'zh' ? '用中文輸入法打出掉下來的字' : 'Type the falling words', 1200);
+  if (el < 1) banner('Go! 開始', lang === 'en' ? 'Type the falling words' : mode === 'easy' ? 'Type Chinese or pinyin (no tones) 打中文或拼音都可以' : '用中文輸入法打出掉下來的字', 1600);
   $('typeBox').focus();
   requestAnimationFrame(tick);
 }
@@ -306,7 +334,7 @@ function tick() {
   while (cur.next < cur.plan.length && cur.plan[cur.next].t <= t) {          // 時間到就放下一個字
     const s = cur.plan[cur.next++], d = document.createElement('div');
     d.className = 'w'; d.textContent = s.w.t;
-    if (cur.lang === 'zh' && cur.py && s.w.py) { const sm = document.createElement('small'); sm.textContent = s.w.py; d.appendChild(sm); }
+    if (cur.lang === 'zh' && cur.mode !== 'hide' && s.w.py) { const sm = document.createElement('small'); sm.textContent = s.w.py; d.appendChild(sm); }
     field.appendChild(d);
     cur.words.push({ s, d, x: Math.max(0, s.x * (W - d.offsetWidth)), h: d.offsetHeight });
   }
@@ -326,11 +354,18 @@ function tryHit(enter) {
   if (!cur || cur.over) return;
   const box = $('typeBox'), v = norm(box.value);
   if (!v) return;
-  const hit = cur.words.filter(w => norm(w.s.w.t) === v).sort((a, b) => a.s.t - b.s.t)[0];   // 同一個字有兩個時，先消掉早出現的
+  let byPy = false;
+  let hit = cur.words.filter(w => norm(w.s.w.t) === v).sort((a, b) => a.s.t - b.s.t)[0];   // 同一個字有兩個時，先消掉早出現的
+  if (!hit && cur.lang === 'zh' && cur.mode === 'easy') {                                    // 初學模式：打拼音（不用聲調）也算
+    const k = pyKey(box.value);
+    hit = k && cur.words.filter(w => pyKey(w.s.w.py) === k).sort((a, b) => a.s.t - b.s.t)[0];
+    byPy = !!hit;
+  }
   if (hit) {
     cur.words.splice(cur.words.indexOf(hit), 1);
     cur.combo++; cur.best = Math.max(cur.best, cur.combo); cur.hits++;
-    const pts = (cur.lang === 'zh' ? 10 * [...hit.s.w.t].length : 2 * hit.s.w.t.length) + Math.min(cur.combo, 10) * 2;
+    let pts = (cur.lang === 'zh' ? 10 * [...hit.s.w.t].length : 2 * hit.s.w.t.length) + Math.min(cur.combo, 10) * 2;
+    if (byPy) pts = Math.ceil(pts / 2);                 // 打拼音只拿一半分數，打中文字拿全分
     cur.score += pts;
     const r = hit.d.getBoundingClientRect(), f = $('field').getBoundingClientRect(), p = document.createElement('div');
     p.className = 'pop'; p.textContent = '+' + pts; p.style.left = (r.left - f.left) + 'px'; p.style.top = (r.top - f.top) + 'px';
