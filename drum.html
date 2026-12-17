@@ -25,6 +25,7 @@ tr.off td{opacity:.4}
 .podium div{flex:1;max-width:260px;text-align:center;border-radius:12px 12px 0 0;color:#fff;font-weight:800;padding:10px;font-size:26px;overflow-wrap:anywhere}
 .podium small{display:block;font-size:18px;font-weight:600}
 .qr{width:min(200px,60vw)}
+#ytBox iframe,#ytBox>div{width:100%;aspect-ratio:16/9;height:auto;border:0;border-radius:8px}
 .legend{display:flex;gap:14px;align-items:center;justify-content:center;font-weight:700;margin:6px 0}
 .legend img{width:44px;height:44px;vertical-align:middle}
 /* 手機遊戲畫面 */
@@ -74,9 +75,17 @@ tr.off td{opacity:.4}
       <div>
         <div class="card">
           <h2>Control 控制台</h2>
-          <label for="fileBox">Song 歌曲 (mp3)</label>
-          <input type="file" id="fileBox" accept="audio/*">
-          <p class="note" id="songInfo">The song stays on this computer. Only the note chart is sent to phones.<br>歌曲只在這台電腦播放，手機只收到譜面。</p>
+          <label for="selSong">Song 歌曲</label>
+          <select id="selSong"><option value="">Loading… 讀取歌單中</option></select>
+          <div id="mp3Row" hidden><input type="file" id="fileBox" accept="audio/*"><p class="note">The song stays on this computer. Only the note chart is sent to phones. 歌曲只在這台電腦播放，手機只收到譜面。</p></div>
+          <div id="ytRow" hidden>
+            <label for="ytUrl">YouTube URL 網址</label>
+            <input id="ytUrl" placeholder="https://youtu.be/…" autocomplete="off">
+            <div class="row"><button id="bLoadYt" type="button">Load 載入</button><button id="bTap" type="button">Tap beat 打拍子 (T)</button></div>
+          </div>
+          <p class="note" id="songInfo"></p>
+          <div id="chOffRow" class="row" hidden><button id="bChEarly" type="button">⏪ Notes earlier 音符提早</button><button id="bChLate" type="button">Notes later 音符延後 ⏩</button></div>
+          <p class="note" id="chOffInfo"></p>
           <label for="selDiff">Notes 音符數量</label>
           <select id="selDiff"><option value="easy" selected>Easy 少</option><option value="normal">Normal 中</option><option value="hard">Hard 多</option></select>
           <label for="selLen">Length 長度</label>
@@ -87,6 +96,7 @@ tr.off td{opacity:.4}
           </div>
           <div class="row"><button id="bLobby" disabled>Clear scores 清空分數</button></div>
         </div>
+        <div class="card" id="ytCard" hidden><div id="ytBox"><div id="ytPlayer"></div></div></div>
         <div class="card" style="text-align:center">
           <h2>Join 加入</h2>
           <img id="qrImg" class="qr" src="qr-drum.png" alt="QR code to join" width="200" height="200">
@@ -187,11 +197,25 @@ function fitCanvas(cv, hRatio) { const w = cv.clientWidth || 800; cv.width = Mat
 
 /* ======================= 大螢幕 ======================= */
 let actx = null, songBuf = null, songName = '', chart = null, game = null, src = null;
+let lib = [], curSong = null, yt = null, pendingYt = '', ytT = 0, ytAt = 0, ytPlaying = false, chartOff = 0, taps = [];
 const players = new Map();
 if (SCREEN) {
   $('joinUrl').textContent = location.origin + location.pathname + '?room=' + ROOM;
   if (ROOM !== 'class') $('qrImg').hidden = true;
   fitCanvas($('screenLane'), 0.15); addEventListener('resize', () => fitCanvas($('screenLane'), 0.15));
+  fetch('charts/room335.json').then(r => r.json()).then(d => { lib = d.songs || []; fillSongs(); }).catch(() => fillSongs());
+  $('selSong').onchange = pickSong;
+  $('bLoadYt').onclick = () => {
+    const m = $('ytUrl').value.match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([\w-]{11})/) || $('ytUrl').value.trim().match(/^([\w-]{11})$/);
+    if (!m) { $('songInfo').textContent = 'Cannot find the video ID in this link. 這個網址找不到影片編號。'; return; }
+    curSong = { kind: 'tap', yt: m[1], title: 'YouTube ' + m[1] }; taps = []; chart = null; loadYt(m[1]); showOff();
+    $('songInfo').textContent = 'Play the video, then tap T (or the button) on the beat 8+ times. 播放影片，跟著拍子按 T 八下以上。';
+    setConn(client.connected, $('conn').textContent);
+  };
+  $('bTap').onclick = tap;
+  addEventListener('keydown', e => { if (e.key.toLowerCase() === 't' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) tap(); });
+  $('bChEarly').onclick = () => setChartOff(chartOff - 0.05);
+  $('bChLate').onclick = () => setChartOff(chartOff + 0.05);
   $('fileBox').onchange = async () => {
     const f = $('fileBox').files[0]; if (!f) return;
     songName = f.name.replace(/\.[^.]+$/, '').slice(0, 40);
@@ -202,14 +226,96 @@ if (SCREEN) {
       await buildChart();
     } catch (e) { $('songInfo').textContent = 'Cannot read this file. Try another mp3. 讀不到這個檔，換一首 mp3。'; }
   };
-  $('selDiff').onchange = $('selLen').onchange = () => songBuf && buildChart();
+  $('selDiff').onchange = $('selLen').onchange = rebuild;
   $('bStart').onclick = startGame;
   $('bStop').onclick = () => game && !game.over && finish();
-  $('bLobby').onclick = () => { stopAudio(); game = null; players.clear(); pub('ctl', { cmd: 'lobby' }); $('podium').hidden = true; };
+  $('bLobby').onclick = () => { stopAudio(); ytPause(); game = null; players.clear(); pub('ctl', { cmd: 'lobby' }); $('podium').hidden = true; };
   setInterval(() => pub('info', game ? { st: game.over ? 'over' : 'play', ...pack(), rank: game.over ? ranking() : undefined } : { st: 'lobby' }), 2000);
   setInterval(() => { if (game && !game.over && songTime() > game.len + 1.5) finish(); if (game && game.over && now() - game.overAt < 4000) podium(); drawBoard(); }, 250);
-  (function loop() { drawLane($('screenLane'), game ? game.notes : [], game ? songTime() : 0, false, true); requestAnimationFrame(loop); })();
+  (function loop() { ytSample(); drawLane($('screenLane'), game ? game.notes : [], game ? songTime() : 0, false, true); requestAnimationFrame(loop); })();
 }
+/* ---------- 歌單與 YouTube（大螢幕） ---------- */
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+function fillSongs() {
+  $('selSong').innerHTML = (lib.length ? `<optgroup label="Room 335 PUB 2009 (YouTube)">${lib.map((s, i) => `<option value="r${i}">♪ ${esc(s.title)} · ${mmss(s.len)}</option>`).join('')}</optgroup>` : '')
+    + '<optgroup label="Other 其他"><option value="mp3">My mp3 file 自己的 mp3</option><option value="yt">Other YouTube 其他 YouTube（手打節拍）</option></optgroup>';
+  pickSong();
+}
+function pickSong() {
+  const v = $('selSong').value;
+  $('mp3Row').hidden = v !== 'mp3'; $('ytRow').hidden = v !== 'yt';
+  chart = null; curSong = null; taps = [];
+  if (v[0] === 'r') { curSong = { kind: 'lib', ...lib[+v.slice(1)] }; loadYt(curSong.yt); buildLibChart(); }
+  else if (v === 'mp3') { ytPause(); $('ytCard').hidden = true; if (songBuf) buildChart(); else $('songInfo').textContent = 'Choose an mp3 file. 選一個 mp3 檔。'; }
+  else { $('songInfo').textContent = 'Paste a YouTube link and press Load. 貼上 YouTube 網址，按載入。'; }
+  showOff(); setConn(client.connected, $('conn').textContent);
+}
+function rebuild() { if (!curSong) { if ($('selSong').value === 'mp3' && songBuf) buildChart(); } else if (curSong.kind === 'lib') buildLibChart(); else if (taps.length >= 8) buildTapChart(); }
+function buildLibChart() {
+  const len = Math.min(curSong.len, +$('selLen').value);
+  const notes = unpackChart(curSong.charts[$('selDiff').value]).filter(n => n.t < len - 0.5);
+  chart = { notes, len }; songName = curSong.title;
+  const d = notes.filter(n => n.k === 0).length;
+  $('songInfo').textContent = `${curSong.title} · ${Math.round(len)} s · ${notes.length} notes 音符（🦁 ${d} · 🐭 ${notes.length - d}）`;
+  setConn(client.connected, $('conn').textContent);
+}
+// 手打節拍：記下每次按 T 時影片播到第幾秒，算出拍子長度（BPM）和起點，排出固定節奏的譜面
+function tap() {
+  if (!curSong || curSong.kind !== 'tap') return;
+  if (!ytPlaying) { $('songInfo').textContent = 'Play the video first. 先播放影片。'; return; }
+  taps.push(ytNow());
+  if (taps.length < 8) $('songInfo').textContent = `Tap ${taps.length} / 8 打拍子`;
+  else buildTapChart();
+}
+function buildTapChart() {
+  const iv = taps.slice(1).map((x, i) => x - taps[i]).filter(x => x > 0.25 && x < 2).sort((a, b) => a - b);
+  if (iv.length < 4) { $('songInfo').textContent = 'Taps are uneven. Press Load and try again. 拍子不穩，請按載入重來。'; taps = []; return; }
+  const P = iv[Math.floor(iv.length / 2)], bpm = Math.round(60 / P);
+  const ph = taps.reduce((s, x) => s + (x - Math.round((x - taps[0]) / P) * P), 0) / taps.length;   // 平均起點
+  const total = (yt && yt.getDuration && yt.getDuration()) || 180, len = Math.min(total, +$('selLen').value);
+  const step = { easy: 2, normal: 1, hard: 0.5 }[$('selDiff').value] || 2;
+  const pat = { easy: [0, 1], normal: [0, 1, 0, 1, 0, 0, 1, 0], hard: [0, 1, 0, 0, 1, 0, 1, 1] }[$('selDiff').value] || [0, 1];
+  const notes = []; let i = 0;
+  for (let x = ph - Math.floor((ph - 1) / (P * step)) * P * step; x < len - 0.5; x += P * step) notes.push({ t: Math.round(x * 100) / 100, k: pat[i++ % pat.length] });
+  chart = { notes, len }; songName = (yt && yt.getVideoData && yt.getVideoData().title) || curSong.title; curSong.title = songName;
+  $('songInfo').textContent = `${songName} · BPM ${bpm} · ${notes.length} notes 音符 · ready 可以開始`;
+  setConn(client.connected, $('conn').textContent);
+}
+function showOff() {
+  const on = !!curSong; $('chOffRow').hidden = !on;
+  chartOff = on ? +(localStorage.getItem('kcw-drum-chartoff-' + curSong.yt) || 0) : 0;
+  $('chOffInfo').textContent = on ? `Chart timing 譜面時間 ${chartOff >= 0 ? '+' : ''}${chartOff.toFixed(2)} s（notes reach the circle before the beat → press "later" 音符比鼓聲早到就按延後）` : '';
+}
+function setChartOff(v) {
+  if (!curSong) return;
+  localStorage.setItem('kcw-drum-chartoff-' + curSong.yt, Math.round(v * 100) / 100); showOff();
+  if (game && !game.over && game.yt && game.started) pub('ctl', { cmd: 'sync', g: game.g, el: songTime() });   // 遊戲中調整也同步給手機
+}
+function loadYt(id) {
+  $('ytCard').hidden = false;
+  if (!(window.YT && YT.Player)) {
+    pendingYt = id;
+    if (!$('ytapi')) { const s = document.createElement('script'); s.id = 'ytapi'; s.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(s); }
+    return;
+  }
+  pendingYt = id;
+  if (!yt) yt = new YT.Player('ytPlayer', { videoId: id, playerVars: { rel: 0, playsinline: 1 }, events: { onStateChange: ytState, onReady: () => { yt.ready = true; if (yt.getVideoData().video_id !== pendingYt) yt.cueVideoById(pendingYt); } } });
+  else if (yt.ready) yt.cueVideoById(id);                // 還沒準備好的話，onReady 會換成最後選的那支
+}
+window.onYouTubeIframeAPIReady = () => { if (pendingYt) loadYt(pendingYt); };
+function ytState(e) {
+  ytPlaying = e.data === 1; ytT = yt.getCurrentTime(); ytAt = performance.now();
+  if (!game || game.over || !game.yt) return;
+  if (e.data === 1) { game.started = true; pub('ctl', { cmd: 'sync', g: game.g, el: songTime() }); }   // 影片真的開始播（或緩衝後繼續），手機對一次時間
+  if (e.data === 0) finish();
+}
+function ytSample() {                                    // 影片時間：每格畫面讀一次，中間用電腦時鐘補
+  if (!yt || !yt.getCurrentTime) return;
+  const t = yt.getCurrentTime();
+  if (!ytPlaying || Math.abs(t - ytNow()) > 0.08) { ytT = t; ytAt = performance.now(); }
+}
+function ytNow() { return ytPlaying ? ytT + (performance.now() - ytAt) / 1000 : ytT; }
+function ytPause() { try { yt && yt.pauseVideo && yt.pauseVideo(); } catch {} }
 async function buildChart() {
   $('songInfo').textContent = 'Finding the beats… 分析節拍中';
   const len = Math.min(songBuf.duration, +$('selLen').value);
@@ -261,25 +367,33 @@ async function analyze(buf, len, diff) {
   }
   return notes.map(x => ({ t: Math.round(x.t * 100) / 100, k: x.k }));
 }
-function songTime() { return game ? (game.ac ? actx.currentTime - game.at : (now() - game.t0) / 1000 - LEAD) : 0; }
+function songTime() {
+  if (!game) return 0;
+  if (game.yt) return game.started ? ytNow() - chartOff : Math.min(0, (now() - game.t0) / 1000 - LEAD);   // YouTube：開始播之前停在 0
+  return game.ac ? actx.currentTime - game.at : (now() - game.t0) / 1000 - LEAD;
+}
 function startGame() {
   if (!chart) return;
-  stopAudio();
-  game = { g: Math.random().toString(36).slice(2, 8), len: chart.len, notes: chart.notes.map(n => ({ ...n })), name: songName, over: false, t0: now(), ac: !!actx };
-  if (actx) {
+  stopAudio(); ytPause();
+  const isYt = !!curSong;
+  game = { g: Math.random().toString(36).slice(2, 8), len: chart.len, notes: chart.notes.map(n => ({ ...n })), name: songName, over: false, t0: now(), ac: !isYt && !!actx, yt: isYt, started: false };
+  if (isYt) {
+    try { yt.seekTo(0, true); yt.pauseVideo(); } catch {}
+    setTimeout(() => { if (game && !game.over && game.yt) { yt.playVideo(); setTimeout(() => { if (game && game.yt && !game.started) $('songInfo').textContent = 'Press ▶ on the video if it does not start. 影片沒開始的話請按影片的播放鍵。'; }, 2500); } }, LEAD * 1000);
+  } else if (actx) {
     actx.resume();
     game.at = actx.currentTime + LEAD;                    // 音樂開始的時間點（AudioContext 時鐘，最準）
     src = actx.createBufferSource(); src.buffer = songBuf; src.connect(actx.destination); src.start(game.at, 0, chart.len);
   }
   players.forEach(p => Object.assign(p, { s: 0, c: 0, gr: 0, gd: 0, ms: 0 }));
-  pub('ctl', { cmd: 'start', ...pack() });
+  pub('ctl', { cmd: 'start', ...pack(), hold: isYt });
   $('podium').hidden = true;
 }
 function stopAudio() { try { src && src.stop(); } catch {} src = null; }
-function pack() { return { g: game.g, chart: packChart(game.notes), len: game.len, name: game.name, el: Math.round(songTime() * 1000) / 1000 }; }
+function pack() { return { g: game.g, chart: packChart(game.notes), len: game.len, name: game.name, el: Math.round(songTime() * 1000) / 1000, hold: !!(game.yt && !game.started) }; }
 function ranking() { return [...players.entries()].filter(([, p]) => now() - p.last < OFFLINE).sort((a, b) => b[1].s - a[1].s).map(([id, p]) => [id, p.n, p.s]); }
 function finish() {
-  game.over = true; game.overAt = now(); stopAudio();
+  game.over = true; game.overAt = now(); stopAudio(); if (game.yt) ytPause();
   pub('ctl', { cmd: 'over', g: game.g, rank: ranking() });
   podium();
 }
@@ -350,6 +464,7 @@ function phoneMsg(topic, m) {
   }
   if (t === 'ctl') {
     if (m.cmd === 'start') start(m);
+    if (m.cmd === 'sync' && cur && cur.g === m.g) { cur.hold = false; cur.t0 = performance.now() - (+m.el || 0) * 1000; }   // 影片開始播：對時
     if (m.cmd === 'over' && cur && cur.g === m.g) end(m.rank);
     if (m.cmd === 'lobby') { quit(); lastGame = ''; $('lastScore').textContent = ''; $('waitTitle').textContent = 'Waiting for the teacher… 等老師選歌'; send(true); }
   }
@@ -358,6 +473,7 @@ function start(m) {
   quit();
   cur = { g: m.g, notes: unpackChart(m.chart), len: +m.len || 90, score: 0, combo: 0, best: 0, gr: 0, gd: 0, ms: 0, over: false };
   cur.t0 = performance.now() - (+m.el || 0) * 1000;       // 收到訊息時，音樂播到第幾秒（開始前是負的，例如 −3）
+  cur.hold = !!m.hold;                                     // YouTube：影片真的開始播之前，音符停在起點等
   const el = +m.el || 0; cur.notes.forEach(n => { if (n.t < el - GOOD) n.done = true; });
   lastGame = m.g;
   $('banner').hidden = true; $('game').hidden = false; fitCanvas($('lane'), 0.32);
@@ -365,7 +481,7 @@ function start(m) {
   requestAnimationFrame(tick);
 }
 function quit() { if (cur) cur.over = true; cur = null; $('game').hidden = true; }
-function nowT() { return (performance.now() - cur.t0) / 1000 + offset; }
+function nowT() { const t = (performance.now() - cur.t0) / 1000; return (cur.hold ? Math.min(t, 0) : t) + offset; }
 function tick() {
   if (!cur || cur.over) return;
   const t = nowT();
