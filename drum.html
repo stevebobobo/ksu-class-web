@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Lion &amp; Mouse Drum Party 獅鼠鼓樂派對</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body.screen .wrap{max-width:none}
+.grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,2.2fr);gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+select{font:inherit;font-size:17px;width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+input[type=file]{min-height:auto;padding:8px}
+canvas{display:block;width:100%;border-radius:10px;background:#2b2118}
+#clock{font-size:56px;font-weight:800;line-height:1;text-align:center;margin:6px 0}
+#phase{text-align:center;font-weight:700;font-size:22px;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-size:23px}
+th{font-size:15px;color:var(--muted);text-align:left;font-weight:600;padding:4px 8px;border-bottom:1px solid var(--line)}
+td{padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.n{overflow:hidden;text-overflow:ellipsis;max-width:16ch;font-weight:700}
+td.s{font-weight:800;text-align:right}
+tr.off td{opacity:.4}
+.podium{display:flex;gap:12px;justify-content:center;align-items:flex-end;margin:10px 0}
+.podium div{flex:1;max-width:260px;text-align:center;border-radius:12px 12px 0 0;color:#fff;font-weight:800;padding:10px;font-size:26px;overflow-wrap:anywhere}
+.podium small{display:block;font-size:18px;font-weight:600}
+.qr{width:min(200px,60vw)}
+.legend{display:flex;gap:14px;align-items:center;justify-content:center;font-weight:700;margin:6px 0}
+.legend img{width:44px;height:44px;vertical-align:middle}
+/* 手機遊戲畫面 */
+#game{position:fixed;inset:0;display:flex;flex-direction:column;background:#1d1611;color:#fff;z-index:5;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#hud{display:flex;gap:6px;padding:6px 8px;padding-top:max(6px,env(safe-area-inset-top))}
+#hud div{flex:1;text-align:center;background:#3a2c20;border-radius:8px;padding:2px 4px;font-size:18px;font-weight:800;line-height:1.2}
+#hud small{display:block;font-size:11px;color:#d9c7b3;font-weight:600}
+#lane{flex:0 0 auto;width:calc(100% - 12px);margin:0 6px;border-radius:10px}
+#judge{height:40px;text-align:center;font-size:30px;font-weight:900;line-height:40px}
+#offRow{display:flex;gap:6px;align-items:center;justify-content:center;padding:0 8px;font-size:14px;color:#d9c7b3}
+#offRow button{min-height:36px;padding:4px 10px;font-size:14px;background:#3a2c20;color:#fff;border-color:#6b5440}
+#pads{flex:1;display:flex;gap:10px;padding:10px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.pad{flex:1;border-radius:22px;border:4px solid rgba(255,255,255,.25);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-size:26px;font-weight:900;cursor:pointer;touch-action:none}
+.pad img{width:min(34vw,150px);height:auto;border-radius:50%;pointer-events:none}
+.pad.don{background:#c62828} .pad.ka{background:#1565c0}
+.pad.hit{filter:brightness(1.35);transform:scale(.97)}
+#banner{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:44px;font-weight:900;background:rgba(0,0,0,.55);color:#fff;z-index:6;padding:12px}
+#banner small{display:block;font-size:20px;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a href="./">← All activities</a>
+  <h1>Lion &amp; Mouse Drum Party <span class="zh">獅鼠鼓樂派對</span></h1>
+  <p><span id="conn" class="status" role="status">Connecting…</span> <span class="note">Room 房間: <code id="roomName"></code></span></p>
+
+  <!-- ===== 手機 ===== -->
+  <section id="phone" hidden>
+    <form id="joinForm" class="card">
+      <h2>Join 加入</h2>
+      <label for="nameBox">Nickname 暱稱</label>
+      <input id="nameBox" maxlength="12" autocomplete="off" required placeholder="e.g. Ana">
+      <div class="row"><button id="bJoin" class="primary" type="submit" disabled>Join 加入</button></div>
+      <div class="legend"><span><img src="img/lion.png" alt=""> Lion = DON 咚 (red)</span><span><img src="img/mouse.png" alt=""> Mouse = KA 咔 (blue)</span></div>
+      <p class="note">The music plays from the classroom speakers. When a lion reaches the circle, hit the red drum. When a mouse reaches the circle, hit the blue drum.<br>音樂從教室喇叭播放。獅子到圓圈時打紅鼓，老鼠到圓圈時打藍鼓。</p>
+    </form>
+    <div id="waitCard" class="card" hidden>
+      <h2 id="waitTitle">Waiting for the teacher… 等老師選歌</h2>
+      <p id="waitText" class="note"></p>
+      <p class="big" id="lastScore"></p>
+    </div>
+  </section>
+
+  <!-- ===== 大螢幕 ===== -->
+  <section id="screen" hidden>
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Control 控制台</h2>
+          <label for="fileBox">Song 歌曲 (mp3)</label>
+          <input type="file" id="fileBox" accept="audio/*">
+          <p class="note" id="songInfo">The song stays on this computer. Only the note chart is sent to phones.<br>歌曲只在這台電腦播放，手機只收到譜面。</p>
+          <label for="selDiff">Notes 音符數量</label>
+          <select id="selDiff"><option value="easy" selected>Easy 少</option><option value="normal">Normal 中</option><option value="hard">Hard 多</option></select>
+          <label for="selLen">Length 長度</label>
+          <select id="selLen"><option value="60">60 s</option><option value="90" selected>90 s</option><option value="120">120 s</option><option value="9999">Whole song 整首</option></select>
+          <div class="row">
+            <button id="bStart" class="primary" disabled>Start 開始</button>
+            <button id="bStop" disabled>Stop 結束</button>
+          </div>
+          <div class="row"><button id="bLobby" disabled>Clear scores 清空分數</button></div>
+        </div>
+        <div class="card" style="text-align:center">
+          <h2>Join 加入</h2>
+          <img id="qrImg" class="qr" src="qr-drum.png" alt="QR code to join" width="200" height="200">
+          <p class="note"><code id="joinUrl"></code></p>
+        </div>
+      </div>
+      <div class="card">
+        <div id="clock">--</div>
+        <div id="phase">Choose a song 請選歌</div>
+        <canvas id="screenLane" width="1400" height="200"></canvas>
+        <div id="podium" class="podium" hidden></div>
+        <p class="note" id="countLine"></p>
+        <table>
+          <thead><tr><th>#</th><th>Name 暱稱</th><th style="text-align:right">Score 分數</th><th>Combo</th><th>Great 良</th><th>Good 可</th><th>Miss</th></tr></thead>
+          <tbody id="board"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- 手機遊戲畫面 -->
+<div id="game" hidden>
+  <div id="hud">
+    <div><small>Score 分數</small><span id="hScore">0</span></div>
+    <div><small>Combo</small><span id="hCombo">0</span></div>
+    <div><small>Great / Good / Miss</small><span id="hStat">0/0/0</span></div>
+  </div>
+  <canvas id="lane" width="800" height="200"></canvas>
+  <div id="judge"></div>
+  <div id="offRow"><button id="bEarly" type="button">⏪ −0.05 s</button><span id="offText">Timing 0.00 s</span><button id="bLate" type="button">+0.05 s ⏩</button></div>
+  <div id="pads">
+    <div class="pad don" id="padDon"><img src="img/lion.png" alt="">DON 咚</div>
+    <div class="pad ka" id="padKa"><img src="img/mouse.png" alt="">KA 咔</div>
+  </div>
+</div>
+<div id="banner" hidden></div>
+
+<script src="vendor/mqtt.min.js"></script>
+<script>
+// 大螢幕（?mode=screen）：選 mp3 → 在這台電腦分析節拍做成譜面 → 開始：倒數 3 秒後從喇叭播放，同時把譜面送給手機
+// 手機：收到譜面就跟著時間捲動音符；打鼓的判定在手機上算，只把分數傳回大螢幕
+// 主題：ctl（開始／結束／清空）、info（大螢幕每 2 秒廣播，含譜面，讓晚到的人跟上）、p/<玩家>（分數）
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const qs = new URLSearchParams(location.search);
+const ROOM = (qs.get('room') || 'class').replace(/[^\w-]/g, '').slice(0, 20) || 'class';
+const P = `ksu/drum/${ROOM}/`;
+const SCREEN = qs.get('mode') === 'screen';
+const $ = id => document.getElementById(id);
+const now = () => Date.now();
+const OFFLINE = 10000, LEAD = 3;                 // 按開始後倒數 3 秒才放音樂
+const GREAT = 0.15, GOOD = 0.3;                  // 判定：0.15 秒內「良」，0.3 秒內「可」（比單機版寬，因為網路有延遲）
+const PPS_SPAN = 2.5;                            // 滑道上看得到未來 2.5 秒的音符
+const IMG = { 0: new Image(), 1: new Image() }; IMG[0].src = 'img/lion.png'; IMG[1].src = 'img/mouse.png';
+const COLOR = { 0: '#e53935', 1: '#1e88e5' };
+
+$('roomName').textContent = ROOM;
+document.body.classList.toggle('screen', SCREEN);
+$('phone').hidden = SCREEN; $('screen').hidden = !SCREEN;
+
+const client = mqtt.connect(BROKER, { clientId: 'ksu-drum-' + Math.random().toString(16).slice(2, 10), clean: true, keepalive: 20, connectTimeout: 8000, reconnectPeriod: 3000, resubscribe: false, queueQoSZero: false });
+const pub = (t, m) => client.connected && client.publish(P + t, JSON.stringify(m), { qos: 0, retain: false });
+function setConn(on, text) {
+  $('conn').textContent = text; $('conn').classList.toggle('on', on);
+  if (SCREEN) { $('bStop').disabled = $('bLobby').disabled = !on; $('bStart').disabled = !on || !chart; } else $('bJoin').disabled = !on;
+}
+client.on('connect', () => {
+  setConn(false, 'Subscribing…');
+  client.subscribe(SCREEN ? [P + 'p/+'] : [P + 'ctl', P + 'info'], { qos: 0 }, err => setConn(!err, err ? 'Subscribe failed. Reload the page.' : '● Connected'));
+});
+client.on('close', () => setConn(false, 'Reconnecting…'));
+client.on('error', () => setConn(false, 'Connection error. Retrying…'));
+client.on('message', (topic, buf) => { let m; try { m = JSON.parse(buf.toString()); } catch { return; } SCREEN ? screenMsg(topic, m) : phoneMsg(topic, m); });
+
+// 譜面壓縮：每個音符一個整數 = 時間(0.01 秒) × 2 + 種類（0 咚、1 咔）
+const packChart = notes => notes.map(n => Math.round(n.t * 100) * 2 + n.k);
+const unpackChart = arr => (Array.isArray(arr) ? arr : []).map(v => ({ t: Math.floor(v / 2) / 100, k: v % 2 }));
+
+/* ---------- 畫滑道：音符從右往左，碰到左邊的圓圈就是要打的時間 ---------- */
+function drawLane(cv, notes, t, flash, hidePast) {
+  const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, hx = W * 0.14, cy = H / 2, R = H * 0.3, pps = (W - hx) / PPS_SPAN;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#3a2c20'; ctx.fillRect(0, cy - R * 1.25, W, R * 2.5);
+  ctx.lineWidth = R * 0.14; ctx.strokeStyle = flash ? '#ffd54f' : '#f5e6d3';
+  ctx.beginPath(); ctx.arc(hx, cy, R * 1.05, 0, 7); ctx.stroke();
+  for (let i = notes.length - 1; i >= 0; i--) {             // 從後面畫，近的蓋在上面
+    const n = notes[i]; if (n.done || (hidePast && n.t < t - 0.05)) continue;   // 大螢幕：過了圓圈就不畫
+    const x = hx + (n.t - t) * pps;                          // 關鍵公式：位置 = 判定圈 + (音符時間 − 現在) × 速度
+    if (x < -R || x > W + R) continue;
+    ctx.save(); ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.closePath();
+    ctx.fillStyle = COLOR[n.k]; ctx.fill(); ctx.clip();
+    if (IMG[n.k].complete) ctx.drawImage(IMG[n.k], x - R * 0.92, cy - R * 0.92, R * 1.84, R * 1.84);
+    ctx.restore();
+    ctx.lineWidth = R * 0.16; ctx.strokeStyle = COLOR[n.k]; ctx.beginPath(); ctx.arc(x, cy, R, 0, 7); ctx.stroke();
+  }
+}
+function fitCanvas(cv, hRatio) { const w = cv.clientWidth || 800; cv.width = Math.round(w * devicePixelRatio); cv.height = Math.round(w * hRatio * devicePixelRatio); }
+
+/* ======================= 大螢幕 ======================= */
+let actx = null, songBuf = null, songName = '', chart = null, game = null, src = null;
+const players = new Map();
+if (SCREEN) {
+  $('joinUrl').textContent = location.origin + location.pathname + '?room=' + ROOM;
+  if (ROOM !== 'class') $('qrImg').hidden = true;
+  fitCanvas($('screenLane'), 0.15); addEventListener('resize', () => fitCanvas($('screenLane'), 0.15));
+  $('fileBox').onchange = async () => {
+    const f = $('fileBox').files[0]; if (!f) return;
+    songName = f.name.replace(/\.[^.]+$/, '').slice(0, 40);
+    $('songInfo').textContent = 'Reading… 讀取中'; chart = null; setConn(client.connected, $('conn').textContent);
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      songBuf = await actx.decodeAudioData(await f.arrayBuffer());
+      await buildChart();
+    } catch (e) { $('songInfo').textContent = 'Cannot read this file. Try another mp3. 讀不到這個檔，換一首 mp3。'; }
+  };
+  $('selDiff').onchange = $('selLen').onchange = () => songBuf && buildChart();
+  $('bStart').onclick = startGame;
+  $('bStop').onclick = () => game && !game.over && finish();
+  $('bLobby').onclick = () => { stopAudio(); game = null; players.clear(); pub('ctl', { cmd: 'lobby' }); $('podium').hidden = true; };
+  setInterval(() => pub('info', game ? { st: game.over ? 'over' : 'play', ...pack(), rank: game.over ? ranking() : undefined } : { st: 'lobby' }), 2000);
+  setInterval(() => { if (game && !game.over && songTime() > game.len + 1.5) finish(); if (game && game.over && now() - game.overAt < 4000) podium(); drawBoard(); }, 250);
+  (function loop() { drawLane($('screenLane'), game ? game.notes : [], game ? songTime() : 0, false, true); requestAnimationFrame(loop); })();
+}
+async function buildChart() {
+  $('songInfo').textContent = 'Finding the beats… 分析節拍中';
+  const len = Math.min(songBuf.duration, +$('selLen').value);
+  const notes = await analyze(songBuf, len, $('selDiff').value);
+  chart = { notes, len };
+  const d = notes.filter(n => n.k === 0).length;
+  $('songInfo').textContent = `${songName} · ${Math.round(len)} s · ${notes.length} notes 音符（🦁 ${d} · 🐭 ${notes.length - d}）`;
+  setConn(client.connected, $('conn').textContent);
+}
+// 節拍分析：低音（150 Hz 以下，大鼓）→ 咚；高音（3 kHz 以上，鈸、拍手）→ 咔
+async function analyze(buf, len, diff) {
+  const sr = buf.sampleRate, n = Math.floor(len * sr), HOP = 512;
+  async function band(type, freq) {
+    const oc = new OfflineAudioContext(1, n, sr), s = oc.createBufferSource(), f = oc.createBiquadFilter();
+    s.buffer = buf; f.type = type; f.frequency.value = freq; f.Q.value = 0.7;
+    s.connect(f); f.connect(oc.destination); s.start(0, 0, len);
+    return (await oc.startRendering()).getChannelData(0);
+  }
+  // 能量突然變大的地方＝打擊點（onset）
+  function strength(x) {
+    const m = Math.floor(x.length / HOP), e = new Float32Array(m), d = new Float32Array(m);
+    for (let i = 0; i < m; i++) { let s = 0; for (let j = i * HOP; j < (i + 1) * HOP; j++) s += x[j] * x[j]; e[i] = Math.log(1e-9 + s / HOP); }
+    for (let i = 1; i < m; i++) d[i] = Math.max(0, e[i] - e[i - 1]);
+    return d;
+  }
+  function peaks(d, K, floor) {
+    const W = Math.round(0.6 * sr / HOP), out = [];
+    for (let i = 1; i < d.length - 1; i++) {
+      let s = 0, s2 = 0, c = 0;
+      for (let j = Math.max(0, i - W); j < Math.min(d.length, i + W); j++) { s += d[j]; s2 += d[j] * d[j]; c++; }
+      const mean = s / c, sd = Math.sqrt(Math.max(0, s2 / c - mean * mean));
+      if (d[i] > mean + K * sd && d[i] > floor && d[i] >= d[i - 1] && d[i] >= d[i + 1]) out.push(i * HOP / sr);
+    }
+    return out;
+  }
+  const [lo, hi] = await Promise.all([band('lowpass', 150), band('highpass', 3000)]);
+  const dl = strength(lo), dh = strength(hi), m = Math.min(dl.length, dh.length);
+  // 兩個頻段各自除以「大聲的程度」（第 90 百分位），讓低音和高音公平比較
+  const p90 = d => { const v = [...d].filter(x => x > 0).sort((a, b) => a - b); return v[Math.floor(v.length * 0.9)] || 1; };
+  const sl = p90(dl), sh = p90(dh), nl = new Float32Array(m), nh = new Float32Array(m), c = new Float32Array(m);
+  for (let i = 0; i < m; i++) { nl[i] = dl[i] / sl; nh[i] = dh[i] / sh; c[i] = Math.max(nl[i], nh[i]); }
+  const GAP = { easy: 0.55, normal: 0.38, hard: 0.22 }[diff] || 0.55;
+  const kind = t => { const i = Math.round(t * sr / HOP); let a = 0, b = 0; for (let j = Math.max(0, i - 2); j <= Math.min(m - 1, i + 2); j++) { a = Math.max(a, nl[j]); b = Math.max(b, nh[j]); } return a >= b ? 0 : 1; };   // 低音比較突出＝咚，高音比較突出＝咔
+  let notes = [];
+  for (const K of [1.5, 1.0, 0.6]) {                     // 音符太少就放寬門檻再找一次
+    notes = [];
+    for (const t of peaks(c, K, 0.4)) if (t > 0.8 && (!notes.length || t - notes[notes.length - 1].t >= GAP)) notes.push({ t, k: kind(t) });
+    if (notes.length >= len / (GAP * 4)) break;
+  }
+  return notes.map(x => ({ t: Math.round(x.t * 100) / 100, k: x.k }));
+}
+function songTime() { return game ? (game.ac ? actx.currentTime - game.at : (now() - game.t0) / 1000 - LEAD) : 0; }
+function startGame() {
+  if (!chart) return;
+  stopAudio();
+  game = { g: Math.random().toString(36).slice(2, 8), len: chart.len, notes: chart.notes.map(n => ({ ...n })), name: songName, over: false, t0: now(), ac: !!actx };
+  if (actx) {
+    actx.resume();
+    game.at = actx.currentTime + LEAD;                    // 音樂開始的時間點（AudioContext 時鐘，最準）
+    src = actx.createBufferSource(); src.buffer = songBuf; src.connect(actx.destination); src.start(game.at, 0, chart.len);
+  }
+  players.forEach(p => Object.assign(p, { s: 0, c: 0, gr: 0, gd: 0, ms: 0 }));
+  pub('ctl', { cmd: 'start', ...pack() });
+  $('podium').hidden = true;
+}
+function stopAudio() { try { src && src.stop(); } catch {} src = null; }
+function pack() { return { g: game.g, chart: packChart(game.notes), len: game.len, name: game.name, el: Math.round(songTime() * 1000) / 1000 }; }
+function ranking() { return [...players.entries()].filter(([, p]) => now() - p.last < OFFLINE).sort((a, b) => b[1].s - a[1].s).map(([id, p]) => [id, p.n, p.s]); }
+function finish() {
+  game.over = true; game.overAt = now(); stopAudio();
+  pub('ctl', { cmd: 'over', g: game.g, rank: ranking() });
+  podium();
+}
+// 結束後幾秒內，手機最後的分數還在路上，所以頒獎台會持續更新
+function podium() {
+  const rank = ranking(), colors = ['#c9a227', '#8a8f98', '#b06a2c'];
+  $('podium').innerHTML = [1, 0, 2].filter(i => rank[i]).map(i => `<div style="background:${colors[i]};min-height:${[170, 135, 115][i]}px"><small>${['🥇 1st', '🥈 2nd', '🥉 3rd'][i]}</small>${esc(rank[i][1])}<small>${rank[i][2]}</small></div>`).join('');
+  $('podium').hidden = !rank.length;
+}
+function screenMsg(topic, m) {
+  const id = topic.slice((P + 'p/').length).slice(0, 24);
+  if (!id || typeof m !== 'object') return;
+  const p = players.get(id) || {};
+  Object.assign(p, { n: String(m.n || id).slice(0, 12), s: +m.s || 0, c: +m.c || 0, gr: +m.gr || 0, gd: +m.gd || 0, ms: +m.ms || 0, last: now() });
+  if (game && m.g !== game.g) Object.assign(p, { s: 0, c: 0, gr: 0, gd: 0, ms: 0 });
+  players.set(id, p);
+}
+function drawBoard() {
+  const t = songTime();
+  $('clock').textContent = !game ? '--' : game.over ? 'Finish!' : t < 0 ? Math.ceil(-t) : Math.max(0, Math.ceil(game.len - t)) + ' s';
+  $('phase').textContent = !game ? (chart ? 'Ready 準備好了，按開始' : 'Choose a song 請選歌') : game.over ? 'Final ranking 最終排名' : `♪ ${game.name}`;
+  const list = [...players.entries()].sort((a, b) => b[1].s - a[1].s);
+  $('countLine').textContent = `${list.filter(([, p]) => now() - p.last < OFFLINE).length} online 人在線上`;
+  $('board').innerHTML = list.slice(0, 40).map(([, p], i) => `<tr class="${now() - p.last >= OFFLINE ? 'off' : ''}"><td>${i + 1}</td><td class="n">${esc(p.n)}</td><td class="s">${p.s}</td><td>${p.c ? '🔥' + p.c : ''}</td><td>${p.gr}</td><td>${p.gd}</td><td>${p.ms}</td></tr>`).join('');
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+/* ======================= 手機 ======================= */
+const ME = localStorage.getItem('kcw-drum-id') || Math.random().toString(36).slice(2, 10);
+localStorage.setItem('kcw-drum-id', ME);
+let myName = '', joined = false, cur = null, lastGame = '', offset = +(localStorage.getItem('kcw-drum-off') || 0);
+// cur：這一首的狀態 { g, notes, len, t0, score, combo, best, gr, gd, ms, over }
+if (!SCREEN) {
+  $('nameBox').value = localStorage.getItem('kcw-typing-name') || localStorage.getItem('kcw-drum-name') || '';
+  $('joinForm').onsubmit = e => {
+    e.preventDefault();
+    myName = $('nameBox').value.trim().slice(0, 12); if (!myName) return;
+    localStorage.setItem('kcw-drum-name', myName);
+    joined = true; $('joinForm').hidden = true; $('waitCard').hidden = false;
+    $('waitText').textContent = `Hi ${myName}! Keep this page open. Turn the phone sound off. 請停在這個頁面，手機可以靜音。`;
+    send(true);
+  };
+  setInterval(() => joined && send(true), 2000);
+  const hitPad = (k, el) => e => { e.preventDefault(); hit(k); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 90); };
+  $('padDon').addEventListener('pointerdown', hitPad(0, $('padDon')));
+  $('padKa').addEventListener('pointerdown', hitPad(1, $('padKa')));
+  addEventListener('keydown', e => { if (e.repeat || !cur) return; const k = 'fd'.includes(e.key.toLowerCase()) ? 0 : 'jk'.includes(e.key.toLowerCase()) ? 1 : -1; if (k >= 0) hit(k); });  // 電腦：F D 咚、J K 咔
+  $('bEarly').onclick = () => setOffset(offset - 0.05);
+  $('bLate').onclick = () => setOffset(offset + 0.05);
+  setOffset(offset);
+  addEventListener('resize', () => !$('game').hidden && fitCanvas($('lane'), 0.32));
+}
+// 微調：音符老是比音樂慢，就按 +；老是比音樂快，就按 −
+function setOffset(v) { offset = Math.round(Math.max(-1, Math.min(1, v)) * 100) / 100; localStorage.setItem('kcw-drum-off', offset); $('offText').textContent = `Timing ${offset >= 0 ? '+' : ''}${offset.toFixed(2)} s`; }
+let sendTimer = 0;
+function send(force) {
+  if (!joined) return;
+  if (!force) { if (sendTimer) return; sendTimer = setTimeout(() => { sendTimer = 0; send(true); }, 300); return; }
+  const c = cur || {};
+  pub('p/' + ME, { n: myName, g: c.g || lastGame, s: c.score || 0, c: c.combo || 0, gr: c.gr || 0, gd: c.gd || 0, ms: c.ms || 0 });
+}
+function phoneMsg(topic, m) {
+  const t = topic.slice(P.length);
+  if (!joined) return;
+  if (t === 'info') {
+    if (m.st === 'play' && (!cur || cur.g !== m.g) && m.g !== lastGame) start(m);       // 晚到：從目前的位置接著玩
+    if (m.st === 'over' && cur && cur.g === m.g && !cur.over) end(m.rank);
+  }
+  if (t === 'ctl') {
+    if (m.cmd === 'start') start(m);
+    if (m.cmd === 'over' && cur && cur.g === m.g) end(m.rank);
+    if (m.cmd === 'lobby') { quit(); lastGame = ''; $('lastScore').textContent = ''; $('waitTitle').textContent = 'Waiting for the teacher… 等老師選歌'; send(true); }
+  }
+}
+function start(m) {
+  quit();
+  cur = { g: m.g, notes: unpackChart(m.chart), len: +m.len || 90, score: 0, combo: 0, best: 0, gr: 0, gd: 0, ms: 0, over: false };
+  cur.t0 = performance.now() - (+m.el || 0) * 1000;       // 收到訊息時，音樂播到第幾秒（開始前是負的，例如 −3）
+  const el = +m.el || 0; cur.notes.forEach(n => { if (n.t < el - GOOD) n.done = true; });
+  lastGame = m.g;
+  $('banner').hidden = true; $('game').hidden = false; fitCanvas($('lane'), 0.32);
+  hud(); send(true);
+  requestAnimationFrame(tick);
+}
+function quit() { if (cur) cur.over = true; cur = null; $('game').hidden = true; }
+function nowT() { return (performance.now() - cur.t0) / 1000 + offset; }
+function tick() {
+  if (!cur || cur.over) return;
+  const t = nowT();
+  for (const n of cur.notes) if (!n.done && t - n.t > GOOD) { n.done = true; cur.ms++; cur.combo = 0; judge('Miss', '#9e9e9e'); hud(); send(false); }
+  drawLane($('lane'), cur.notes, t, performance.now() - (cur.flash || 0) < 90);
+  $('judge').style.opacity = Math.max(0, 1 - (performance.now() - (cur.jt || 0)) / 600);
+  if (t < 0) $('judge').textContent = Math.ceil(-t), $('judge').style.opacity = 1, $('judge').style.color = '#fff';
+  if (t > cur.len + 1.5) { end(null); return; }
+  requestAnimationFrame(tick);
+}
+function hit(k) {
+  if (!cur || cur.over) return;
+  if (navigator.vibrate) navigator.vibrate(15);
+  const t = nowT();
+  let best = null;                                          // 找同種類、時間最接近、還沒打過的音符
+  for (const n of cur.notes) if (!n.done && n.k === k && Math.abs(n.t - t) <= GOOD && (!best || Math.abs(n.t - t) < Math.abs(best.t - t))) best = n;
+  if (!best) return;                                        // 沒有音符可打：不扣分
+  best.done = true; cur.flash = performance.now();
+  const dt = Math.abs(best.t - t);
+  cur.combo++; cur.best = Math.max(cur.best, cur.combo);
+  if (dt <= GREAT) { cur.gr++; cur.score += 300 + Math.min(cur.combo, 50) * 2; judge('Great 良', '#ffd54f'); }
+  else { cur.gd++; cur.score += 100 + Math.min(cur.combo, 50); judge('Good 可', '#81c784'); }
+  hud(); send(false);
+}
+function judge(text, color) { const j = $('judge'); j.textContent = text; j.style.color = color; cur.jt = performance.now(); }
+function hud() { $('hScore').textContent = cur.score; $('hCombo').textContent = cur.combo; $('hStat').textContent = `${cur.gr}/${cur.gd}/${cur.ms}`; }
+function end(rank) {
+  if (!cur) return;
+  if (!cur.over) { cur.over = true; send(true); }
+  const i = rank ? rank.findIndex(r => r[0] === ME) : -1;
+  const txt = i >= 0 ? ` · #${i + 1} of ${rank.length} 第 ${i + 1} 名` : '';
+  const b = $('banner'); b.innerHTML = ''; b.append('Finish! 結束');
+  const s = document.createElement('small'); s.textContent = `Score 分數 ${cur.score} · Best combo ${cur.best}${txt}`; b.appendChild(s);
+  b.hidden = false; $('lastScore').textContent = `Score 分數 ${cur.score}${txt}`;
+  if (rank) setTimeout(() => { if (cur && cur.over) { b.hidden = true; $('game').hidden = true; $('waitTitle').textContent = 'Next song soon… 等下一首'; } }, 6000);
+}
+</script>
+</body>
+</html>
