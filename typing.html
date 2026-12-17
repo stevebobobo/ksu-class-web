@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<title>Word Rain 字雨打字</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body.screen .wrap{max-width:none}
+.grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,2fr);gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+select{font:inherit;font-size:17px;width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.chk{display:flex;align-items:center;gap:8px;font-weight:600;margin:10px 0}
+.chk input{width:22px;min-height:22px}
+/* 大螢幕 */
+#clock{font-size:64px;font-weight:800;line-height:1;text-align:center;margin:6px 0}
+#phase{text-align:center;font-weight:700;font-size:22px}
+table{width:100%;border-collapse:collapse;font-size:24px}
+th{font-size:15px;color:var(--muted);text-align:left;font-weight:600;padding:4px 8px;border-bottom:1px solid var(--line)}
+td{padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.n{overflow:hidden;text-overflow:ellipsis;max-width:16ch;font-weight:700}
+td.s{font-weight:800;text-align:right}
+tr.off td{opacity:.4}
+tr.out td.n{text-decoration:line-through}
+.podium{display:flex;gap:12px;justify-content:center;align-items:flex-end;margin:10px 0}
+.podium div{flex:1;max-width:260px;text-align:center;border-radius:12px 12px 0 0;color:#fff;font-weight:800;padding:10px;font-size:26px;overflow-wrap:anywhere}
+.podium small{display:block;font-size:18px;font-weight:600}
+.qr{width:min(220px,60vw)}
+/* 手機遊戲畫面：蓋滿目前可見區域，鍵盤打開時跟著縮 */
+#game{position:fixed;left:0;right:0;top:0;display:flex;flex-direction:column;background:var(--bg);z-index:5}
+#hud{display:flex;gap:6px;padding:6px 8px calc(6px);padding-top:max(6px,env(safe-area-inset-top));font-weight:700}
+#hud div{flex:1;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:2px 4px;font-size:18px;line-height:1.2}
+#hud small{display:block;font-size:11px;color:var(--muted);font-weight:600}
+#field{position:relative;flex:1;overflow:hidden;border-top:1px solid var(--line);border-bottom:3px solid var(--bad)}
+.w{position:absolute;top:0;left:0;padding:2px 10px;border-radius:8px;background:var(--card);border:2px solid var(--accent);font-size:26px;font-weight:700;line-height:1.15;white-space:nowrap;text-align:center;will-change:transform}
+.w small{display:block;font-size:13px;font-weight:600;color:var(--muted)}
+.w.near{border-color:var(--bad)}
+.pop{position:absolute;font-weight:800;color:var(--ok);font-size:22px;pointer-events:none;animation:up .7s forwards}
+@keyframes up{to{transform:translateY(-40px);opacity:0}}
+#field.hurt{animation:hurt .3s}
+@keyframes hurt{50%{background:rgba(194,47,47,.25)}}
+#typeRow{display:flex;gap:6px;padding:6px 8px;padding-bottom:max(6px,env(safe-area-inset-bottom))}
+#typeBox{font-size:22px;min-height:50px}
+#typeBox.shake{animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+#banner{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:40px;font-weight:800;background:rgba(0,0,0,.35);color:#fff;padding:12px}
+#banner small{display:block;font-size:20px;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a href="./">← All activities</a>
+  <h1>Word Rain <span class="zh">字雨打字</span></h1>
+  <p><span id="conn" class="status" role="status">Connecting…</span> <span class="note">Room 房間: <code id="roomName"></code></span></p>
+
+  <!-- ===== 手機 ===== -->
+  <section id="phone" hidden>
+    <form id="joinForm" class="card">
+      <h2>Join the game 加入遊戲</h2>
+      <label for="nameBox">Nickname 暱稱</label>
+      <input id="nameBox" maxlength="12" autocomplete="off" required placeholder="e.g. Ana">
+      <div class="row"><button id="bJoin" class="primary" type="submit" disabled>Join 加入</button></div>
+      <p class="note">Type each falling word before it hits the red line. The teacher's big screen shows everyone's score.<br>字掉到紅線之前把它打出來，老師的大螢幕會顯示全班分數。</p>
+    </form>
+    <div id="waitCard" class="card" hidden>
+      <h2 id="waitTitle">Waiting for the teacher… 等老師開始</h2>
+      <p id="waitText" class="note"></p>
+      <p class="big" id="lastScore"></p>
+    </div>
+  </section>
+
+  <!-- ===== 大螢幕 ===== -->
+  <section id="screen" hidden>
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Control 控制台</h2>
+          <label for="selLang">Words 題目</label>
+          <select id="selLang">
+            <option value="zh">中文 Chinese</option>
+            <option value="en">English (App Inventor words)</option>
+          </select>
+          <label class="chk" id="pyRow"><input type="checkbox" id="chkPy" checked> Show pinyin 顯示拼音</label>
+          <label for="selDur">Time 時間</label>
+          <select id="selDur"><option value="60">60 s</option><option value="90" selected>90 s</option><option value="120">120 s</option><option value="180">180 s</option></select>
+          <div class="row">
+            <button id="bStart" class="primary" disabled>Start 開始</button>
+            <button id="bStop" disabled>Stop 結束</button>
+          </div>
+          <div class="row"><button id="bLobby" disabled>Clear scores 清空分數</button></div>
+        </div>
+        <div class="card" style="text-align:center">
+          <h2>Join 加入</h2>
+          <img id="qrImg" class="qr" src="qr-typing.png" alt="QR code to join" width="220" height="220">
+          <p class="note"><code id="joinUrl"></code></p>
+        </div>
+      </div>
+      <div class="card">
+        <div id="clock">--</div>
+        <div id="phase">Lobby 等待加入</div>
+        <div id="podium" class="podium" hidden></div>
+        <p class="note" id="countLine"></p>
+        <table>
+          <thead><tr><th>#</th><th>Name 暱稱</th><th style="text-align:right">Score 分數</th><th>Combo</th><th>Lives</th><th>Hit / Miss</th></tr></thead>
+          <tbody id="board"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- 手機遊戲畫面 -->
+<div id="game" hidden>
+  <div id="hud">
+    <div><small>Score 分數</small><span id="hScore">0</span></div>
+    <div><small>Combo</small><span id="hCombo">0</span></div>
+    <div><small>Lives 生命</small><span id="hLives">❤❤❤</span></div>
+    <div><small>Time 時間</small><span id="hTime">--</span></div>
+  </div>
+  <div id="field"><div id="banner" hidden></div></div>
+  <form id="typeRow">
+    <input id="typeBox" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Type here 在這裡打字">
+  </form>
+</div>
+
+<script src="vendor/mqtt.min.js"></script>
+<script>
+// 大螢幕（?mode=screen）：選題目語言、按開始／結束，收全班分數排名
+// 手機：字從上面掉下來，打對就消掉；全班用同一個亂數種子，掉下來的字和時間都一樣
+// 主題：ctl（大螢幕→手機，開始／結束／清空）、info（大螢幕每 2 秒廣播目前狀態，讓晚到的人跟上）、p/<玩家>（手機→大螢幕，分數）
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const qs = new URLSearchParams(location.search);
+const ROOM = (qs.get('room') || 'class').replace(/[^\w-]/g, '').slice(0, 20) || 'class';
+const P = `ksu/typing/${ROOM}/`;
+const SCREEN = qs.get('mode') === 'screen';
+const $ = id => document.getElementById(id);
+const now = () => Date.now();
+const LIVES = 3, OFFLINE = 10000;
+
+// 題庫：中文「詞|拼音」，前半場多是兩個字，後半場加入三、四個字
+const ZH1 = `你好|nǐ hǎo 謝謝|xièxie 老師|lǎoshī 學生|xuéshēng 朋友|péngyou 學校|xuéxiào 手機|shǒujī 電腦|diànnǎo 台灣|Táiwān 中文|Zhōngwén
+喜歡|xǐhuan 吃飯|chīfàn 喝水|hē shuǐ 工作|gōngzuò 上課|shàngkè 下課|xiàkè 今天|jīntiān 明天|míngtiān 昨天|zuótiān 再見|zàijiàn
+天氣|tiānqì 下雨|xià yǔ 咖啡|kāfēi 牛奶|niúnǎi 水果|shuǐguǒ 蘋果|píngguǒ 香蕉|xiāngjiāo 時間|shíjiān 現在|xiànzài 東西|dōngxi
+開心|kāixīn 漂亮|piàoliang 便宜|piányi 考試|kǎoshì 作業|zuòyè 問題|wèntí 家人|jiārén 爸爸|bàba 媽媽|māma 公車|gōngchē
+捷運|jiéyùn 醫院|yīyuàn 餐廳|cāntīng 宿舍|sùshè 星期|xīngqí 什麼|shénme 哪裡|nǎlǐ 可以|kěyǐ 知道|zhīdào 認識|rènshi
+運動|yùndòng 音樂|yīnyuè 電影|diànyǐng 生日|shēngrì 快樂|kuàilè 夜市|yèshì 好吃|hǎochī 加油|jiāyóu 早安|zǎo'ān 晚安|wǎn'ān`;
+const ZH2 = `對不起|duìbuqǐ 沒關係|méi guānxi 不客氣|bú kèqi 圖書館|túshūguǎn 多少錢|duōshao qián 機器人|jīqìrén 物聯網|wùliánwǎng 菲律賓|Fēilǜbīn
+便利商店|biànlì shāngdiàn 珍珠奶茶|zhēnzhū nǎichá 生日快樂|shēngrì kuàilè 新年快樂|xīnnián kuàilè 我愛台灣|wǒ ài Táiwān 請問一下|qǐngwèn yíxià
+手機程式|shǒujī chéngshì 人工智慧|réngōng zhìhuì 期末考試|qímò kǎoshì 一起加油|yìqǐ jiāyóu 歡迎光臨|huānyíng guānglín 我會說中文|wǒ huì shuō Zhōngwén`;
+const EN1 = `Button Label TextBox Clock Canvas Sprite Sound Player Screen List Image Slider Switch Timer Event Block Map Web JSON MQTT Topic Broker Camera Notifier`;
+const EN2 = `TinyDB Firebase Variable Procedure ListView WebViewer TextToSpeech Accelerometer LocationSensor Latitude Longitude Subscribe Publish Arrangement ImagePicker Companion`;
+const parseZh = s => s.trim().split(/\s+/).map(x => { const [t, py] = x.split('|'); return { t, py }; });
+const BANK = { zh: [parseZh(ZH1), parseZh(ZH2)], en: [EN1.split(/\s+/).map(t => ({ t })), EN2.split(/\s+/).map(t => ({ t }))] };
+
+// 固定種子的亂數：同一個種子，每支手機產生的結果都一樣
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+// 依種子排好整場的出題表：第幾秒出哪個字、在哪個位置、幾秒掉到底
+function schedule(seed, lang, dur) {
+  const r = rng(seed), out = [], [b1, b2] = BANK[lang];
+  for (let t = 1.5; t < dur - 1; ) {
+    const k = t / dur;                              // 0 → 1：越後面越快、越長
+    const bank = r() < (k < 0.5 ? 0.15 : 0.5) ? b2 : b1;
+    out.push({ t, w: bank[Math.floor(r() * bank.length)], x: r(), fall: 9 - 4 * k });
+    t += Math.max(1.0, 2.4 - 1.4 * k) * (0.8 + r() * 0.4);
+  }
+  return out;
+}
+
+$('roomName').textContent = ROOM;
+document.body.classList.toggle('screen', SCREEN);
+$('phone').hidden = SCREEN; $('screen').hidden = !SCREEN;
+
+const client = mqtt.connect(BROKER, { clientId: 'ksu-typing-' + Math.random().toString(16).slice(2, 10), clean: true, keepalive: 20, connectTimeout: 8000, reconnectPeriod: 3000, resubscribe: false, queueQoSZero: false });
+const pub = (t, m) => client.connected && client.publish(P + t, JSON.stringify(m), { qos: 0, retain: false });
+function setConn(on, text) {
+  $('conn').textContent = text; $('conn').classList.toggle('on', on);
+  if (SCREEN) ['bStart', 'bStop', 'bLobby'].forEach(id => $(id).disabled = !on); else $('bJoin').disabled = !on;
+}
+client.on('connect', () => {
+  setConn(false, 'Subscribing…');
+  client.subscribe(SCREEN ? [P + 'p/+'] : [P + 'ctl', P + 'info'], { qos: 0 }, err => setConn(!err, err ? 'Subscribe failed. Reload the page.' : '● Connected'));
+});
+client.on('close', () => setConn(false, 'Reconnecting…'));
+client.on('error', () => setConn(false, 'Connection error. Retrying…'));
+client.on('message', (topic, buf) => { let m; try { m = JSON.parse(buf.toString()); } catch { return; } SCREEN ? screenMsg(topic, m) : phoneMsg(topic, m); });
+
+/* ======================= 大螢幕 ======================= */
+let game = null;                 // { g, seed, lang, py, dur, t0, over }
+const players = new Map();       // id → { n, s, c, l, h, m, st, g, last }
+if (SCREEN) {
+  const url = location.origin + location.pathname + '?room=' + ROOM;
+  $('joinUrl').textContent = url;
+  if (ROOM !== 'class') $('qrImg').hidden = true;   // QR 圖只做了 room=class 的版本
+  $('selLang').onchange = () => $('pyRow').hidden = $('selLang').value !== 'zh';
+  $('bStart').onclick = () => {
+    game = { g: Math.random().toString(36).slice(2, 8), seed: Math.floor(Math.random() * 1e9), lang: $('selLang').value, py: $('chkPy').checked, dur: +$('selDur').value, t0: now(), over: false };
+    players.forEach(p => { p.s = 0; p.c = 0; p.l = LIVES; p.h = 0; p.m = 0; p.st = 'wait'; });
+    pub('ctl', { cmd: 'start', ...pack() });
+    $('podium').hidden = true; draw();
+  };
+  $('bStop').onclick = () => game && !game.over && finish();
+  $('bLobby').onclick = () => { game = null; players.clear(); pub('ctl', { cmd: 'lobby' }); $('podium').hidden = true; draw(); };
+  setInterval(() => pub('info', game ? { st: game.over ? 'over' : 'play', ...pack(), rank: game.over ? ranking() : undefined } : { st: 'lobby' }), 2000);
+  setInterval(() => { if (game && !game.over && elapsed() >= game.dur) finish(); draw(); }, 250);
+}
+function pack() { return { g: game.g, seed: game.seed, lang: game.lang, py: game.py, dur: game.dur, el: elapsed() }; }
+function elapsed() { return game ? Math.min(game.dur, (now() - game.t0) / 1000) : 0; }
+function ranking() { return [...players.entries()].filter(([, p]) => now() - p.last < OFFLINE).sort((a, b) => b[1].s - a[1].s).map(([id, p]) => [id, p.n, p.s]); }
+function finish() {
+  game.over = true;
+  const rank = ranking();
+  pub('ctl', { cmd: 'over', g: game.g, rank });
+  const colors = ['#c9a227', '#8a8f98', '#b06a2c'], order = [1, 0, 2];
+  $('podium').innerHTML = order.filter(i => rank[i]).map(i => `<div style="background:${colors[i]};min-height:${[170, 135, 115][i]}px"><small>${['🥇 1st', '🥈 2nd', '🥉 3rd'][i]}</small>${esc(rank[i][1])}<small>${rank[i][2]}</small></div>`).join('');
+  $('podium').hidden = !rank.length;
+}
+function screenMsg(topic, m) {
+  const id = topic.slice((P + 'p/').length).slice(0, 24);
+  if (!id || typeof m !== 'object') return;
+  const p = players.get(id) || {};
+  Object.assign(p, { n: String(m.n || id).slice(0, 12), s: +m.s || 0, c: +m.c || 0, l: m.l ?? LIVES, h: +m.h || 0, m: +m.m || 0, st: m.st || 'wait', g: m.g, last: now() });
+  if (game && m.g !== game.g) { p.s = 0; p.c = 0; p.h = 0; p.m = 0; p.l = LIVES; }   // 還沒進入這一場的分數不算
+  players.set(id, p);
+}
+function draw() {
+  const left = game ? Math.max(0, Math.ceil(game.dur - elapsed())) : null;
+  $('clock').textContent = game ? (game.over ? 'Time up!' : left + ' s') : '--';
+  $('phase').textContent = !game ? 'Lobby 等待加入' : game.over ? 'Final ranking 最終排名' : `Playing 進行中 · ${game.lang === 'zh' ? '中文' : 'English'}`;
+  const list = [...players.entries()].sort((a, b) => b[1].s - a[1].s);
+  const online = list.filter(([, p]) => now() - p.last < OFFLINE).length;
+  $('countLine').textContent = `${online} online 人在線上`;
+  $('board').innerHTML = list.slice(0, 40).map(([, p], i) => {
+    const off = now() - p.last >= OFFLINE, out = p.l <= 0;
+    return `<tr class="${off ? 'off' : ''} ${out ? 'out' : ''}"><td>${i + 1}</td><td class="n">${esc(p.n)}</td><td class="s">${p.s}</td><td>${p.c ? '🔥' + p.c : ''}</td><td>${'❤'.repeat(Math.max(0, p.l))}</td><td>${p.h} / ${p.m}</td></tr>`;
+  }).join('');
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+/* ======================= 手機 ======================= */
+const ME = localStorage.getItem('kcw-typing-id') || Math.random().toString(36).slice(2, 10);
+localStorage.setItem('kcw-typing-id', ME);
+let myName = '', joined = false, cur = null, lastGame = '', lastInfo = 0;
+// cur：這一場的狀態 { g, lang, py, dur, plan, next, t0, words, score, combo, best, lives, hits, miss, over }
+if (!SCREEN) {
+  $('nameBox').value = localStorage.getItem('kcw-typing-name') || '';
+  $('joinForm').onsubmit = e => {
+    e.preventDefault();
+    myName = $('nameBox').value.trim().slice(0, 12); if (!myName) return;
+    localStorage.setItem('kcw-typing-name', myName);
+    joined = true; $('joinForm').hidden = true; $('waitCard').hidden = false;
+    $('waitText').textContent = `Hi ${myName}! Keep this page open. 請停在這個頁面。`;
+    send(true);
+  };
+  setInterval(() => joined && send(true), 2000);                  // 心跳：大螢幕 10 秒沒收到就當離線
+  $('typeRow').onsubmit = e => { e.preventDefault(); tryHit(true); };
+  const box = $('typeBox');
+  let composing = false;
+  box.addEventListener('compositionstart', () => composing = true);
+  box.addEventListener('compositionend', () => { composing = false; tryHit(false); });   // 中文選完字才判斷
+  box.addEventListener('input', () => { if (!composing || (cur && cur.lang === 'en')) tryHit(false); });
+  if (window.visualViewport) { visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit); }
+  addEventListener('resize', fit);
+}
+let sendTimer = 0;
+function send(force) {
+  if (!joined) return;
+  if (!force) { if (sendTimer) return; sendTimer = setTimeout(() => { sendTimer = 0; send(true); }, 300); return; }
+  const c = cur || {};
+  pub('p/' + ME, { n: myName, g: c.g || lastGame, s: c.score || 0, c: c.combo || 0, l: c.lives ?? LIVES, h: c.hits || 0, m: c.miss || 0, st: !c.g ? 'wait' : c.over ? 'over' : 'play' });
+}
+function phoneMsg(topic, m) {
+  const t = topic.slice(P.length);
+  if (t === 'info') {
+    lastInfo = now();
+    if (!joined) return;
+    if (m.st === 'play' && (!cur || cur.g !== m.g) && m.g !== lastGame) start(m);           // 晚到：從目前的秒數接著玩
+    if (m.st === 'over' && cur && cur.g === m.g && !cur.over) end(m.rank);
+    if (m.st === 'lobby' && !cur) $('waitTitle').textContent = 'Waiting for the teacher… 等老師開始';
+  }
+  if (t === 'ctl' && joined) {
+    if (m.cmd === 'start') start(m);
+    if (m.cmd === 'over' && cur && cur.g === m.g) end(m.rank);
+    if (m.cmd === 'lobby') { stopGame(); lastGame = ''; $('lastScore').textContent = ''; $('waitTitle').textContent = 'Waiting for the teacher… 等老師開始'; send(true); }
+  }
+}
+function start(m) {
+  stopGame();
+  const lang = m.lang === 'en' ? 'en' : 'zh';
+  cur = { g: m.g, lang, py: !!m.py, dur: +m.dur || 90, plan: schedule(+m.seed, lang, +m.dur || 90), next: 0, words: [], score: 0, combo: 0, best: 0, lives: LIVES, hits: 0, miss: 0, over: false };
+  const el = Math.max(0, +m.el || 0);
+  cur.t0 = performance.now() - el * 1000;
+  while (cur.next < cur.plan.length && cur.plan[cur.next].t + cur.plan[cur.next].fall < el) cur.next++;   // 已經掉完的字跳過
+  lastGame = m.g;
+  $('field').querySelectorAll('.w,.pop').forEach(x => x.remove());
+  $('banner').hidden = true; $('game').hidden = false; $('typeBox').value = ''; fit();
+  hud(); send(true);
+  if (el < 1) banner('Go! 開始', lang === 'zh' ? '用中文輸入法打出掉下來的字' : 'Type the falling words', 1200);
+  $('typeBox').focus();
+  requestAnimationFrame(tick);
+}
+function stopGame() { if (cur) cur.over = true; cur = null; $('game').hidden = true; }
+function tick() {
+  if (!cur || cur.over) return;
+  const t = (performance.now() - cur.t0) / 1000, field = $('field'), W = field.clientWidth, H = field.clientHeight;
+  while (cur.next < cur.plan.length && cur.plan[cur.next].t <= t) {          // 時間到就放下一個字
+    const s = cur.plan[cur.next++], d = document.createElement('div');
+    d.className = 'w'; d.textContent = s.w.t;
+    if (cur.lang === 'zh' && cur.py && s.w.py) { const sm = document.createElement('small'); sm.textContent = s.w.py; d.appendChild(sm); }
+    field.appendChild(d);
+    cur.words.push({ s, d, x: Math.max(0, s.x * (W - d.offsetWidth)), h: d.offsetHeight });
+  }
+  for (const w of [...cur.words]) {
+    const k = (t - w.s.t) / w.s.fall;                    // 0 = 剛出現，1 = 碰到紅線
+    const y = k * (H - w.h);
+    w.d.style.transform = `translate(${w.x}px,${y}px)`;
+    w.d.classList.toggle('near', k > 0.7);
+    if (k >= 1) miss(w);
+  }
+  $('hTime').textContent = Math.max(0, Math.ceil(cur.dur - t));
+  if (t >= cur.dur && !cur.over) { end(null); return; }
+  requestAnimationFrame(tick);
+}
+function norm(s) { return cur.lang === 'en' ? s.trim().toLowerCase() : s.replace(/\s+/g, ''); }
+function tryHit(enter) {
+  if (!cur || cur.over) return;
+  const box = $('typeBox'), v = norm(box.value);
+  if (!v) return;
+  const hit = cur.words.filter(w => norm(w.s.w.t) === v).sort((a, b) => a.s.t - b.s.t)[0];   // 同一個字有兩個時，先消掉早出現的
+  if (hit) {
+    cur.words.splice(cur.words.indexOf(hit), 1);
+    cur.combo++; cur.best = Math.max(cur.best, cur.combo); cur.hits++;
+    const pts = (cur.lang === 'zh' ? 10 * [...hit.s.w.t].length : 2 * hit.s.w.t.length) + Math.min(cur.combo, 10) * 2;
+    cur.score += pts;
+    const r = hit.d.getBoundingClientRect(), f = $('field').getBoundingClientRect(), p = document.createElement('div');
+    p.className = 'pop'; p.textContent = '+' + pts; p.style.left = (r.left - f.left) + 'px'; p.style.top = (r.top - f.top) + 'px';
+    $('field').appendChild(p); setTimeout(() => p.remove(), 700);
+    hit.d.remove(); box.value = ''; hud(); send(false);
+  } else if (enter) {
+    cur.combo = 0; box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); box.select(); hud(); send(false);
+  }
+}
+function miss(w) {
+  cur.words.splice(cur.words.indexOf(w), 1); w.d.remove();
+  cur.lives--; cur.miss++; cur.combo = 0;
+  const f = $('field'); f.classList.remove('hurt'); void f.offsetWidth; f.classList.add('hurt');
+  if (navigator.vibrate) navigator.vibrate(120);
+  hud(); send(true);
+  if (cur.lives <= 0) end(null);
+}
+function end(rank) {
+  if (!cur) return;
+  if (!cur.over) {
+    cur.over = true; send(true);
+    cur.words.forEach(w => w.d.remove()); cur.words = [];
+    $('typeBox').blur();
+    banner(cur.lives <= 0 ? 'Game over 出局' : 'Time up! 時間到', `Score 分數 ${cur.score} · Best combo ${cur.best}`, 0);
+    $('lastScore').textContent = `Score 分數 ${cur.score}`;
+  }
+  if (rank) {                                           // 大螢幕公布排名後，顯示自己第幾名
+    const i = rank.findIndex(r => r[0] === ME);
+    const txt = i >= 0 ? `#${i + 1} of ${rank.length} · 第 ${i + 1} 名` : '';
+    banner(cur.lives <= 0 ? 'Game over 出局' : 'Time up! 時間到', `Score 分數 ${cur.score} · ${txt}`, 0);
+    $('lastScore').textContent = `Score 分數 ${cur.score} ${txt}`;
+    setTimeout(() => { if (cur && cur.over) { $('game').hidden = true; $('waitTitle').textContent = 'Next round soon… 等下一輪'; } }, 6000);
+  }
+}
+function hud() {
+  $('hScore').textContent = cur.score; $('hCombo').textContent = cur.combo;
+  $('hLives').textContent = '❤'.repeat(Math.max(0, cur.lives)) + '♡'.repeat(Math.max(0, LIVES - cur.lives));
+}
+function banner(big, small, ms) {
+  const b = $('banner'); b.innerHTML = ''; b.append(big); const s = document.createElement('small'); s.textContent = small; b.appendChild(s);
+  b.hidden = false; clearTimeout(b._t); if (ms) b._t = setTimeout(() => b.hidden = true, ms);
+}
+// 鍵盤打開時，遊戲畫面只佔看得到的區域，輸入框才不會被鍵盤蓋住
+function fit() {
+  if ($('game').hidden) return;
+  const v = window.visualViewport;
+  $('game').style.height = (v ? v.height : innerHeight) + 'px';
+  $('game').style.top = (v ? v.offsetTop : 0) + 'px';
+}
+</script>
+</body>
+</html>
